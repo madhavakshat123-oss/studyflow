@@ -38,7 +38,7 @@ All of these settings can be changed in the app.
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # 22 tests: scheduler guarantees + sync
+npm test         # 27 tests: scheduler guarantees, Apna import, sync
 npm run build    # production build in dist/
 ```
 
@@ -72,7 +72,22 @@ npm run build    # production build in dist/
 
 The widget reads a read-only summary with a random token. To revoke the token, tap **Revoke and make a new token**. [`scriptable/StudyFlowWidget.js`](scriptable/StudyFlowWidget.js) is a template; the app generates a filled-in copy for you.
 
-## Course data
+## Update from Apna College (recommended)
+
+**Courses → Update from Apna College** brings in your lecture lists and progress, and you repeat it each day:
+
+1. **Once:** drag **StudyFlow: copy progress** from that screen to Safari's Favorites bar.
+2. **Daily:** open apnacollege.in in Safari while logged in, click the bookmark, then in StudyFlow tap **Paste → Apply**.
+
+The bookmark reads the same course outline the Apna College course player uses: section and lecture titles, video lengths, and for each lecture whether it's completed, the seconds you spent and when. It reads no name, email or password, and sends nothing anywhere: the data goes to your clipboard and then into StudyFlow on your device.
+
+- **First import:** lectures you already finished count as *done before StudyFlow*. They get 7- and 30-day revisions, and no time is logged.
+- **Later imports:** lectures you finish are logged on the day you finished them, with your real minutes, and the plan is rebuilt.
+- **What's imported:** videos become lectures, and tests/quizzes become problems. PDFs, embeds and certificates are skipped.
+- **Sections:** welcome, live-session, feedback and "upcoming" sections are skipped by default. You can change which StudyFlow course each section feeds in the preview.
+- **Re-importing is safe:** nothing is duplicated, and lectures you deleted in StudyFlow stay deleted.
+
+## Course data by hand
 
 StudyFlow never invents lecture counts. Add topics in **Courses** (count + minutes each), or import a CSV:
 
@@ -83,10 +98,18 @@ Java DSA,<module>,<topic>,<lecture title>,lecture,30,
 
 Then open your current lecture (e.g. Merge Sort) and tap **Done up to here** to mark earlier work as finished before StudyFlow.
 
+## Security and privacy
+
+- **No accounts or passwords are stored by StudyFlow.** Apna College is read only through the bookmark, in your own logged-in browser tab.
+- **Data stays on your device** (IndexedDB) unless you turn on sync to **your own** Supabase project. There, Row Level Security limits every row to your user, and only the publishable key is used.
+- **A strict Content Security Policy** lets the app run only its own code and connect only to itself and `*.supabase.co`.
+- **The widget** reads a summary through a revocable random token. It never uses your password.
+- **This repository contains code only**, never your course data or progress.
+
 ## Project layout
 
 ```
-src/engine/      scheduler, derived state, analytics, CSV (pure TS, tested)
+src/engine/      scheduler, derived state, analytics, CSV, Apna import (pure TS, tested)
 src/db.ts        IndexedDB schema (Dexie)
 src/store.ts     every write goes through here and is queued for sync
 src/sync.ts      Supabase push/pull, auth, widget feed
