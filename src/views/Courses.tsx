@@ -20,11 +20,13 @@ import {
 } from '../store';
 import { Bar, download, Icon, Rating, Sheet, Stepper, useToast } from '../ui/components';
 import { PracticeSheet } from './TaskRow';
+import { ApnaImport } from './ApnaImport';
 
 export function Courses() {
   const { ds, d, plan } = useApp();
   const [open, setOpen] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [apna, setApna] = useState(false);
   const track = open ? ds.tracks.find((t) => t.id === open) : null;
   if (track) return <TrackDetail track={track} onBack={() => setOpen(null)} />;
   const tracks = ds.tracks.filter((t) => !t.deleted).sort((a, b) => a.priority - b.priority);
@@ -36,8 +38,8 @@ export function Courses() {
           <h1>Courses</h1>
         </div>
         <div className="row-actions">
-          <button className="btn sm" onClick={() => setImporting(true)}>
-            <Icon name="upload" size={15} /> Import CSV
+          <button className="btn primary sm" onClick={() => setApna(true)}>
+            <Icon name="repeat" size={15} /> Update from Apna College
           </button>
         </div>
       </div>
@@ -73,9 +75,12 @@ export function Courses() {
       <div className="card" style={{ marginTop: 16 }}>
         <h3>Course data</h3>
         <p className="small muted">
-          Lecture lists come only from you. Add topics in each course, or paste a CSV with columns <span className="kbd">{CSV_HEADER}</span>. Leave duration empty for 30 minutes.
+          Lecture lists come only from you: use <b>Update from Apna College</b> (recommended, it also brings your progress), add topics by hand, or paste a CSV with columns <span className="kbd">{CSV_HEADER}</span>. Leave duration empty for 30 minutes.
         </p>
         <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+          <button className="btn sm" onClick={() => setImporting(true)}>
+            <Icon name="upload" size={15} /> Import CSV
+          </button>
           <button className="btn sm" onClick={() => download('studyflow-template.csv', `${CSV_HEADER}\nJava DSA,<module>,<topic>,<lecture title>,lecture,30,\n`, 'text/csv')}>
             <Icon name="download" size={15} /> Template
           </button>
@@ -85,6 +90,7 @@ export function Courses() {
         </div>
       </div>
       {importing && <ImportSheet onClose={() => setImporting(false)} />}
+      {apna && <ApnaImport onClose={() => setApna(false)} />}
     </div>
   );
 }

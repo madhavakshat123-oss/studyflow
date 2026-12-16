@@ -50,7 +50,7 @@ export function Today({ go }: { go: (r: Route) => void }) {
         <div className="card" style={{ marginBottom: 12 }}>
           <h3>Add your course lectures to get a plan</h3>
           <p className="muted small">
-            StudyFlow never guesses lecture counts. Add each course's topics and lectures from SigmaX by hand or paste a CSV, then mark what you've already finished.
+            StudyFlow never guesses lecture counts. In Courses, tap <b>Update from Apna College</b> to bring in your SigmaX lectures and progress in one go (or add them by hand).
           </p>
           <button className="btn primary" onClick={() => go('courses')}>
             <Icon name="courses" size={18} /> Add lectures

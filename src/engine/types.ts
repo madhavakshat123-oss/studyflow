@@ -33,6 +33,7 @@ export interface Topic extends SyncMeta {
   title: string;
   order: number;
   problemsTarget: number; // problems to solve without help before mastery
+  extId?: string; // e.g. apna:<course>:<section> for imported topics
 }
 
 export type ItemKind = 'lecture' | 'problem';
@@ -44,6 +45,7 @@ export interface Item extends SyncMeta {
   title: string;
   order: number; // global order inside the track
   durationMin: number;
+  extId?: string; // e.g. apna:<course>:<unit> for imported lectures
 }
 
 export type RevisionStage = 'D0' | 'D1' | 'D7' | 'D30';
@@ -96,6 +98,11 @@ export interface Settings extends SyncMeta {
   studyStartTime: string; // 'HH:MM' used for calendar export and reminders
   reminderTime: string; // daily reminder 'HH:MM'
   onboarded: boolean;
+  // Apna College import
+  apnaCourses?: string[]; // course ids the bookmark reads
+  apnaMapping?: Record<string, string>; // '<course>:<section>' -> track id or 'skip'
+  apnaSince?: ISODate; // first import day: earlier completions count as done before StudyFlow
+  apnaLastImport?: number;
 }
 
 export interface PlanHistory {

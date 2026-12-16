@@ -327,3 +327,12 @@ export async function importBackup(text: string) {
   await merge('planHistory', data.planHistory);
   return changed;
 }
+
+// ---------- Apna College import ----------
+export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) {
+  await putRecords('topics', plan.topics);
+  await putRecords('items', plan.items);
+  const ids = await addLogs(plan.logs);
+  await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now() });
+  return ids;
+}

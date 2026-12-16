@@ -84,9 +84,9 @@ export function Onboarding() {
         <>
           <h1>Add your lectures</h1>
           <p className="muted">
-            StudyFlow never invents lecture counts. In <b>Courses</b>, add each course's topics with their number of lectures and minutes, or import a CSV. Then tap <b>Done up to here</b> on the lecture you're on (Merge Sort for Java DSA), so earlier work counts as finished.
+            StudyFlow never invents lecture counts. In <b>Courses</b>, tap <b>Update from Apna College</b>: a bookmark copies your SigmaX lecture lists and progress, and StudyFlow builds the plan from them. You can also add topics by hand or import a CSV.
           </p>
-          <div className="callout">Tip: on a Mac, it's quickest to type the lecture list into a spreadsheet, save it as CSV, and import it.</div>
+          <div className="callout">Each day, click the bookmark on apnacollege.in and paste into StudyFlow: lectures you finished there are ticked off with the time you spent, and tomorrow is re-planned.</div>
           <div className="spacer" />
           <button className="btn primary block" onClick={() => void finish()}>
             Open StudyFlow

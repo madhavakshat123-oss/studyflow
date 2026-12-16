@@ -1,0 +1,188 @@
+import { useMemo, useState } from 'react';
+import { bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, parseSnapshot, planImport, sectionKey, SKIP, unitKind, type ApnaSnapshot } from '../engine/apna';
+import { fmtMinutes } from '../engine/dates';
+import { useApp } from '../state';
+import { applyApnaImport, uid, undoLogs } from '../store';
+import { Icon, Sheet, useToast } from '../ui/components';
+
+export function ApnaImport({ onClose }: { onClose: () => void }) {
+  const { ds, d, todayDate } = useApp();
+  const toast = useToast();
+  const [snap, setSnap] = useState<ApnaSnapshot | null>(null);
+  const [error, setError] = useState('');
+  const [text, setText] = useState('');
+  const [mapping, setMapping] = useState<Record<string, string>>(ds.settings.apnaMapping ?? {});
+  const [showSetup, setShowSetup] = useState(!ds.settings.apnaLastImport);
+  const [busy, setBusy] = useState(false);
+  const courseIds = ds.settings.apnaCourses ?? DEFAULT_APNA_COURSES;
+  const tracks = ds.tracks.filter((t) => !t.deleted && t.active).sort((a, b) => a.priority - b.priority);
+  const link = useMemo(() => bookmarkletURL(courseIds), [courseIds]);
+
+  const load = (raw: string) => {
+    try {
+      setSnap(parseSnapshot(raw));
+      setError('');
+    } catch (e: any) {
+      setError(e.message);
+      setSnap(null);
+    }
+  };
+
+  const plan = useMemo(() => (snap ? planImport(ds, d, snap, mapping, todayDate, uid) : null), [snap, mapping, ds, d, todayDate]);
+
+  const paste = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      setText(t);
+      load(t);
+    } catch {
+      setError('StudyFlow couldn’t read the clipboard. Paste into the box below instead (Cmd+V).');
+    }
+  };
+
+  const apply = async () => {
+    if (!plan) return;
+    setBusy(true);
+    try {
+      const ids = await applyApnaImport(plan);
+      const done = Object.values(plan.perTrack).reduce((s, x) => s + x.newlyDone, 0);
+      const added = Object.values(plan.perTrack).reduce((s, x) => s + x.newItems, 0);
+      toast(`Updated from Apna College: ${added} new, ${done} newly done · plan rebuilt`, ids.length ? { label: 'Undo ticks', run: () => void undoLogs(ids) } : undefined);
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet title="Update from Apna College" onClose={onClose}>
+      <div className="card" style={{ background: 'var(--card-2)' }}>
+        <button className="btn ghost sm" style={{ marginLeft: -8 }} onClick={() => setShowSetup(!showSetup)}>
+          <Icon name="chevron" size={14} /> {showSetup ? 'Hide' : 'Show'} how it works
+        </button>
+        {showSetup && (
+          <ol className="small muted" style={{ margin: '8px 0 0', paddingLeft: 18, display: 'grid', gap: 8 }}>
+            <li>
+              <b style={{ color: 'var(--text)' }}>Once:</b> drag this button to Safari's Favorites bar (View → Show Favorites Bar):{' '}
+              <a
+                href={link}
+                className="chip accent"
+                style={{ textDecoration: 'none', cursor: 'grab' }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  toast('Drag it to the Favorites bar instead of clicking it here');
+                }}
+              >
+                StudyFlow: copy progress
+              </a>
+              <div className="tiny faint" style={{ marginTop: 4 }}>
+                On iPhone: bookmark any page, edit the bookmark, and replace its address with the copied code.{' '}
+                <button className="btn ghost sm" style={{ minHeight: 0, padding: '0 4px' }} onClick={async () => { await navigator.clipboard.writeText(link); toast('Bookmark code copied'); }}>
+                  Copy code
+                </button>
+              </div>
+            </li>
+            <li>
+              <b style={{ color: 'var(--text)' }}>Each day:</b> open apnacollege.in in Safari (logged in) and click the bookmark. It reads your three courses and copies them.
+            </li>
+            <li>
+              Come back here and tap <b style={{ color: 'var(--text)' }}>Paste</b>, check the preview, then <b style={{ color: 'var(--text)' }}>Apply</b>. Your plan, reminders and widget update.
+            </li>
+          </ol>
+        )}
+        <p className="tiny faint" style={{ marginBottom: 0 }}>
+          The bookmark reads course outlines and your per-lecture progress only (no name, email or password) and sends nothing anywhere: the data goes to your clipboard and into StudyFlow on this device.
+        </p>
+      </div>
+
+      <div className="row-actions" style={{ marginTop: 12 }}>
+        <button className="btn primary" onClick={() => void paste()}>
+          <Icon name="download" size={16} /> Paste
+        </button>
+        <span className="small faint">{ds.settings.apnaLastImport ? `Last update ${new Date(ds.settings.apnaLastImport).toLocaleString()}` : 'Not imported yet'}</span>
+      </div>
+      {!snap && (
+        <textarea
+          className="input"
+          style={{ marginTop: 10, minHeight: 64 }}
+          placeholder="…or paste here"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (e.target.value.trim()) load(e.target.value);
+          }}
+        />
+      )}
+      {error && <div className="callout warn" style={{ marginTop: 10 }}>{error}</div>}
+
+      {snap && plan && (
+        <>
+          <div className="section-title" style={{ marginTop: 16 }}>
+            <h2>Preview</h2>
+            <span className="small muted">Read {new Date(snap.at).toLocaleString()}</span>
+          </div>
+          <div className="card flush" style={{ background: 'var(--card-2)' }}>
+            {tracks.map((t) => {
+              const s = plan.perTrack[t.id];
+              if (!s) return null;
+              return (
+                <div className="row" key={t.id}>
+                  <span className="dot" style={{ background: t.color }} />
+                  <div className="row-main">
+                    <div className="row-title">{t.name}</div>
+                    <div className="row-sub">
+                      {[s.newItems && `${s.newItems} new`, s.updatedItems && `${s.updatedItems} updated`, s.doneBefore && `${s.doneBefore} done before StudyFlow`, s.newlyDone && `${s.newlyDone} newly done (${fmtMinutes(s.minutesLogged)})`].filter(Boolean).join(' · ') || 'No changes'}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {Object.keys(plan.perTrack).length === 0 && <div className="empty small">No changes.</div>}
+          </div>
+          {plan.noDuration > 0 && <p className="tiny faint">{plan.noDuration} video{plan.noDuration > 1 ? 's have' : ' has'} no length on Apna College; 30 minutes is used. You can edit any lecture's minutes in Courses.</p>}
+
+          <details style={{ marginTop: 12 }}>
+            <summary className="btn sm">Which course each section feeds</summary>
+            {snap.courses.map((c) => (
+              <div key={c.id} style={{ marginTop: 12 }}>
+                <h3 style={{ marginBottom: 6 }}>{c.title}</h3>
+                <div className="card flush" style={{ background: 'var(--card-2)' }}>
+                  {c.sections.map((s) => {
+                    const key = sectionKey(c.id, s.id);
+                    const value = mapping[key] ?? defaultTrackFor(c, s);
+                    const study = s.units.filter((u) => unitKind(u.type)).length;
+                    const done = s.units.filter((u) => unitKind(u.type) && u.completed).length;
+                    return (
+                      <div className="row" key={key}>
+                        <div className="row-main">
+                          <div className="row-title" style={{ fontWeight: 500 }}>{s.title || 'Untitled'}</div>
+                          <div className="row-sub">{study ? `${done}/${study} done` : 'Notes only'}</div>
+                        </div>
+                        <select className="input" style={{ width: 150, minHeight: 32, padding: '4px 8px' }} value={value} onChange={(e) => setMapping({ ...mapping, [key]: e.target.value })}>
+                          <option value={SKIP}>Skip</option>
+                          {tracks.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.short}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </details>
+
+          <div className="spacer" />
+          <button className="btn primary block" disabled={busy} onClick={() => void apply()}>
+            Apply and rebuild my plan
+          </button>
+          <button className="btn ghost block" style={{ marginTop: 6 }} onClick={() => { setSnap(null); setText(''); }}>
+            Paste different data
+          </button>
+        </>
+      )}
+    </Sheet>
+  );
+}
