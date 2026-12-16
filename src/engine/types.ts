@@ -1,0 +1,148 @@
+// Core data model. Every synced record carries id, updatedAt (ms) and deleted.
+// Progress is never stored directly: it is derived from append-only logs, so
+// two devices can't disagree about how much you have done.
+
+export type ISODate = string; // 'YYYY-MM-DD' in the user's local time zone
+
+export interface SyncMeta {
+  id: string;
+  updatedAt: number;
+  deleted?: boolean;
+}
+
+export interface MasterySteps {
+  implement: boolean; // schedule an "implement it yourself" task after a topic is watched
+  practice: boolean; // schedule practice until problemsTarget is reached
+}
+
+export interface Track extends SyncMeta {
+  name: string;
+  short: string;
+  color: string;
+  weight: number; // share of course time, percent (0-100)
+  minWeeklyMin: number; // floor so every course keeps moving
+  priority: number; // 1 = highest, used to break ties
+  targetDate?: ISODate | null;
+  active: boolean;
+  mastery: MasterySteps;
+}
+
+export interface Topic extends SyncMeta {
+  trackId: string;
+  module: string;
+  title: string;
+  order: number;
+  problemsTarget: number; // problems to solve without help before mastery
+}
+
+export type ItemKind = 'lecture' | 'problem';
+
+export interface Item extends SyncMeta {
+  trackId: string;
+  topicId: string;
+  kind: ItemKind;
+  title: string;
+  order: number; // global order inside the track
+  durationMin: number;
+}
+
+export type RevisionStage = 'D0' | 'D1' | 'D7' | 'D30';
+export const REVISION_STAGES: RevisionStage[] = ['D0', 'D1', 'D7', 'D30'];
+
+export type LogKind = 'item' | 'revision' | 'implement' | 'practice' | 'reflection';
+
+export interface Log extends SyncMeta {
+  date: ISODate;
+  createdAt: number;
+  kind: LogKind;
+  trackId: string;
+  itemId?: string;
+  topicId?: string;
+  progressMin?: number; // minutes of the item covered by this entry
+  complete?: boolean; // item finished
+  minutesSpent: number; // real time spent, for analytics
+  stage?: RevisionStage;
+  attempted?: number;
+  solvedUnaided?: number;
+  understood?: number; // 1-5 self rating
+  implemented?: boolean;
+  difficulty?: number; // 1-5
+  notes?: string;
+  backfill?: boolean; // marks work done before StudyFlow existed (no time, revision starts at D7)
+}
+
+export interface Commitment extends SyncMeta {
+  date: ISODate;
+  minutes: number; // minutes this commitment removes from that day
+  label: string;
+}
+
+export interface Pin extends SyncMeta {
+  taskKey: string; // see taskKey() in scheduler
+  date: ISODate;
+}
+
+export interface Settings extends SyncMeta {
+  weekdayMinutes: number[]; // index 0 = Sunday
+  restDates: ISODate[];
+  overloadTolerance: number; // 0.1 = a day may reach 110% only for pinned work and same-day revision
+  revisionCap: number; // max share of a day for revisions
+  horizonDays: number;
+  revisionMinutes: Record<RevisionStage, number>;
+  implementMinutes: number;
+  practiceMinutes: number;
+  minChunkMin: number; // smallest piece of a lecture worth scheduling
+  weekStartsOn: 0 | 1;
+  studyStartTime: string; // 'HH:MM' used for calendar export and reminders
+  reminderTime: string; // daily reminder 'HH:MM'
+  onboarded: boolean;
+}
+
+export interface PlanHistory {
+  id?: string; // = date when synced
+  updatedAt?: number;
+  deleted?: boolean;
+  date: ISODate;
+  taskKeys: string[];
+}
+
+export interface Dataset {
+  tracks: Track[];
+  topics: Topic[];
+  items: Item[];
+  logs: Log[];
+  commitments: Commitment[];
+  pins: Pin[];
+  settings: Settings;
+  planHistory: PlanHistory[];
+}
+
+export type TaskType = 'item' | 'revision' | 'implement' | 'practice';
+
+export interface PlannedTask {
+  key: string; // stable id of the work, e.g. item:<id>, rev:<topic>:D7
+  type: TaskType;
+  date: ISODate;
+  trackId: string;
+  topicId?: string;
+  itemId?: string;
+  stage?: RevisionStage;
+  title: string;
+  subtitle: string;
+  minutes: number; // minutes planned for this date
+  partOfRemaining: number; // remaining minutes of the whole task before this chunk
+  isPartial: boolean; // chunk smaller than what is left
+  pinned: boolean;
+  overdueDays: number;
+  carriedFrom?: ISODate;
+  reason: string;
+}
+
+export interface DayPlan {
+  date: ISODate;
+  capacity: number; // minutes available
+  planned: number; // minutes placed
+  rest: boolean;
+  tasks: PlannedTask[];
+  overLimit: boolean;
+}

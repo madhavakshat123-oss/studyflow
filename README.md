@@ -1,0 +1,102 @@
+# StudyFlow
+
+An adaptive study planner for four Apna College SigmaX courses: Java DSA, DSA Problem Solving, English Aptitude and Full Stack Web Development. You log what you actually did, and StudyFlow re-plans the next 14 days. It keeps spaced revisions on schedule and never piles a missed day onto tomorrow.
+
+It's a Progressive Web App: one codebase that installs on iPhone (Home Screen) and Mac (Dock), works fully offline, and syncs through your own Supabase project.
+
+## What's real and what isn't
+
+| Feature | Status |
+| --- | --- |
+| Adaptive scheduler, revisions (day 0/1/7/30), mastery tracking, analytics | Built and covered by automated tests |
+| Offline use (IndexedDB + service worker) | Built; tested by reloading with the network off |
+| Mac–iPhone sync (Supabase, RLS, last-write-wins, version history) | Built; the SQL is tested on Postgres. Needs your Supabase project |
+| iPhone Home Screen widget | **Scriptable widget**, not native WidgetKit. Needs the free Scriptable app |
+| Study + revision reminders | Scriptable local notifications on iPhone, and a calendar (.ics) export with alerts for iPhone and Mac |
+| Mac app | Installed web app via Safari → File → Add to Dock |
+| Native SwiftUI app, WidgetKit widget, menu-bar app | **Not built**. It would need Xcode and an Apple Developer account |
+
+## How the scheduler decides
+
+The plan is rebuilt from your current state every time you log. Yesterday's list is never copied forward.
+
+1. **Capacity:** minutes for that weekday, minus commitments. Rest days get 0, and today also subtracts what you've already logged.
+2. **Moved tasks first:** tasks you dragged or moved stay on the day you chose.
+3. **Due revisions:** oldest first, using at most 25% of the day. Overflow moves to the next day, so revisions are delayed but never dropped.
+4. **Course time:** shared by weights (Java DSA 40, Problem Solving 30, Aptitude 15, Web Dev 15). Each slot goes to the course furthest below its weekly share. Each course also has a weekly minimum, so all four keep moving.
+5. **Same-day revision:** when the plan finishes a topic, its same-day revision is added, within a 10% overload allowance.
+6. **Splitting:** lectures split across days only if both pieces are at least 20 minutes.
+
+A missed lecture stays first in its course queue and returns at that course's next slot, so tomorrow never gets a whole missed day. Each task shows a plain-language reason. Completion dates come from simulating forward until each course is finished.
+
+**Mastery:** a topic counts as mastered when you've watched it, rated your understanding at least 4/5 and done the 7-day revision. Depending on the course, you must also have implemented it without help and/or solved its target number of problems unaided. Topics you mark as done from before StudyFlow get 7- and 30-day revisions only, so a big back-fill doesn't block new lectures.
+
+All of these settings can be changed in the app.
+
+## Run it on your Mac
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # 22 tests: scheduler guarantees + sync
+npm run build    # production build in dist/
+```
+
+## Publish it (permanent HTTPS URL, free)
+
+1. Create an empty GitHub repo named `studyflow` and push this folder to `main`.
+2. In the repo, go to **Settings → Pages → Source: GitHub Actions**.
+3. The workflow in `.github/workflows/deploy.yml` tests, builds and publishes to `https://<your-username>.github.io/studyflow/`.
+
+## Turn on sync (free Supabase project)
+
+1. Create a project at supabase.com.
+2. In **SQL Editor**, paste [`supabase/schema.sql`](supabase/schema.sql) and click Run. It's safe to run again.
+3. Under **Project Settings → API**, copy the Project URL and the **publishable / anon** key. Never use the service-role or secret key.
+4. In StudyFlow, go to **Settings → Cloud sync**, paste both, then create an account. Do this on each device with the same email.
+5. Optional: add the URL and key as repo *variables* `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` so new devices come pre-connected.
+
+**Notes**
+
+- Free projects pause after a week without activity. Daily use keeps yours awake; if it does pause, resume it in the dashboard.
+- Every overwritten version is kept in `sf_record_history`.
+- **Settings → Backup** exports a JSON file you control.
+
+## iPhone widget (Scriptable)
+
+1. Turn on sync and sign in.
+2. Go to **Settings → iPhone widget → Create widget script**, then **Copy**.
+3. In Scriptable, tap +, paste the script and name it StudyFlow. Run it once and allow notifications; this schedules reminders for 7 days.
+4. Add a Scriptable widget to your Home Screen and pick StudyFlow.
+5. Optional: create a Shortcuts automation that runs the script every morning, which refreshes your reminders daily.
+
+The widget reads a read-only summary with a random token. To revoke the token, tap **Revoke and make a new token**. [`scriptable/StudyFlowWidget.js`](scriptable/StudyFlowWidget.js) is a template; the app generates a filled-in copy for you.
+
+## Course data
+
+StudyFlow never invents lecture counts. Add topics in **Courses** (count + minutes each), or import a CSV:
+
+```csv
+track,module,topic,title,kind,duration_min,problems_target
+Java DSA,<module>,<topic>,<lecture title>,lecture,30,
+```
+
+Then open your current lecture (e.g. Merge Sort) and tap **Done up to here** to mark earlier work as finished before StudyFlow.
+
+## Project layout
+
+```
+src/engine/      scheduler, derived state, analytics, CSV (pure TS, tested)
+src/db.ts        IndexedDB schema (Dexie)
+src/store.ts     every write goes through here and is queued for sync
+src/sync.ts      Supabase push/pull, auth, widget feed
+src/views/       Today, Plan, Courses, Insights, Settings, Quick log
+supabase/        schema.sql: tables, RLS, functions
+scriptable/      widget script template
+```
+
+## Maintenance
+
+- Run `npm outdated` every few months, then `npm update` and `npm test`.
+- After each iOS release, check Add to Home Screen, offline use and the widget.
+- Export a backup monthly.
