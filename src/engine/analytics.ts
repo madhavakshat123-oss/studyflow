@@ -1,5 +1,5 @@
 import { addDays, diffDays, range, startOfMonth, startOfWeek } from './dates';
-import { STAGE_GAP, type Derived, live, sortLogs } from './derive';
+import { stageGap, type Derived, live, sortLogs } from './derive';
 import { capacityFor } from './scheduler';
 import type { Dataset, ISODate, RevisionStage } from './types';
 import { REVISION_STAGES } from './types';
@@ -140,7 +140,7 @@ export function revisionStats(d: Derived, todayDate: ISODate): RevisionStats {
     let base = ts.watchedOn;
     for (let i = 0; i < stages.length; i++) {
       const stage = stages[i];
-      const dueDate = i === 0 ? ts.watchedOn : addDays(base, STAGE_GAP[stage]);
+      const dueDate = i === 0 ? ts.watchedOn : addDays(base, stageGap(stage, ts.weak));
       if (dueDate > todayDate) break;
       due++;
       const doneOn = ts.revisionsDone[stage];

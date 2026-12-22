@@ -34,7 +34,6 @@ export interface Topic extends SyncMeta {
   order: number;
   problemsTarget: number; // problems to solve without help before mastery
   extId?: string; // e.g. apna:<course>:<section> for imported topics
-  importSkipped?: boolean; // hidden because its section is set to Skip; comes back if remapped
 }
 
 export type ItemKind = 'lecture' | 'problem';
@@ -47,7 +46,6 @@ export interface Item extends SyncMeta {
   order: number; // global order inside the track
   durationMin: number;
   extId?: string; // e.g. apna:<course>:<unit> for imported lectures
-  importSkipped?: boolean;
 }
 
 export type RevisionStage = 'D0' | 'D1' | 'D7' | 'D30';
@@ -114,7 +112,6 @@ export interface PlanHistory {
   deleted?: boolean;
   date: ISODate;
   taskKeys: string[];
-  planned?: Record<string, number>; // today's plan as first made: task key -> minutes (keeps the day stable)
 }
 
 export interface Dataset {
@@ -129,16 +126,6 @@ export interface Dataset {
 }
 
 export type TaskType = 'item' | 'revision' | 'implement' | 'practice';
-
-export interface PlannedPart {
-  key: string;
-  itemId: string;
-  title: string;
-  minutes: number;
-  isPartial: boolean;
-  partOfRemaining: number;
-  carriedFrom?: ISODate;
-}
 
 export interface PlannedTask {
   key: string; // stable id of the work, e.g. item:<id>, rev:<topic>:D7
@@ -157,7 +144,6 @@ export interface PlannedTask {
   overdueDays: number;
   carriedFrom?: ISODate;
   reason: string;
-  parts?: PlannedPart[]; // several short lectures of one topic shown as one row
 }
 
 export interface DayPlan {

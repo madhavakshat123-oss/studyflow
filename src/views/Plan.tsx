@@ -8,7 +8,7 @@ import { Bar, Icon, Sheet, Stepper, useToast } from '../ui/components';
 import { ReflectionSheet, TaskRow } from './TaskRow';
 
 export function Plan() {
-  const { plan, days, ds, todayDate } = useApp();
+  const { plan, ds, todayDate } = useApp();
   const toast = useToast();
   const [reflect, setReflect] = useState<{ topic: Topic; prompt: string } | null>(null);
   const [showHow, setShowHow] = useState(false);
@@ -29,9 +29,9 @@ export function Plan() {
             className="btn sm"
             title="Clear carried-over labels and tasks you moved; your progress stays"
             onClick={async () => {
-              if (!confirm('Start the plan fresh from today? Carried-over labels and the days you moved tasks to are cleared. Everything you have done stays.')) return;
+              if (!confirm('Replan everything from today? Carried-over labels and the days you moved tasks to are cleared. Everything you have done stays.')) return;
               await startFresh(todayDate);
-              toast('Plan rebuilt from today');
+              toast('Replanned from today');
             }}
           >
             <Icon name="repeat" size={16} /> Start fresh from today
@@ -40,7 +40,7 @@ export function Plan() {
       </div>
       {showHow && (
         <div className="callout" style={{ marginBottom: 14 }}>
-          The plan is rebuilt every time you log or import. Each day gets your available minutes, minus commitments. Moved tasks go first, then due revisions (up to {Math.round(ds.settings.revisionCap * 100)}% of the day), then the rest of the day is shared by your weights ({weights}), so every day has a mix. A course that fell behind this week gets a little extra each day until it catches up, and every course has a weekly minimum. Short lectures from one topic are shown together. Missed work is never piled onto tomorrow: it stays first in its course and comes back at that course's next slot. No day goes over its time by more than {Math.round(ds.settings.overloadTolerance * 100)}%. Tap a task to see why it's there. Drag a task to another day (or use Move) to fix it in place.
+          The plan is rebuilt every time you log. Each day gets your available minutes, minus commitments. Moved tasks go first, then due revisions (up to {Math.round(ds.settings.revisionCap * 100)}% of the day), then course time shared by your weights ({weights}). Every course also gets a weekly minimum. Missed work is never piled onto tomorrow: it stays first in its course and comes back at that course's next slot. No day goes over its time by more than {Math.round(ds.settings.overloadTolerance * 100)}%. Tap a task to see why it's there. Drag a task to another day (or use Move) to fix it in place.
         </div>
       )}
       {(plan.backlog.carriedTasks > 0 || plan.backlog.overdueRevisions > 0) && (
@@ -49,7 +49,7 @@ export function Plan() {
           {plan.backlog.carriedMinutes ? ` (${fmtMinutes(plan.backlog.carriedMinutes)} of lectures)` : ''} and {plan.backlog.overdueRevisions} overdue revision{plan.backlog.overdueRevisions === 1 ? '' : 's'}. They're spread over the coming days below, never dropped.
         </div>
       )}
-      {days.map((day) => (
+      {plan.days.map((day) => (
         <DayCard key={day.date} day={day} onAfterDone={(topic, prompt) => setReflect({ topic, prompt })} />
       ))}
       {reflect && <ReflectionSheet topic={reflect.topic} prompt={reflect.prompt} onClose={() => setReflect(null)} />}
@@ -78,10 +78,9 @@ function DayCard({ day, onAfterDone }: { day: DayPlan; onAfterDone: (t: Topic, p
       onDragLeave={() => setOver(false)}
       onDrop={async (e) => {
         setOver(false);
-        const raw = e.dataTransfer.getData('text/studyflow-task');
-        if (raw) {
-          const keys: string[] = raw.startsWith('[') ? JSON.parse(raw) : [raw];
-          for (const k of keys) await pinTask(k, day.date);
+        const key = e.dataTransfer.getData('text/studyflow-task');
+        if (key) {
+          await pinTask(key, day.date);
           toast(`Moved to ${fmtShort(day.date)}`);
         }
       }}

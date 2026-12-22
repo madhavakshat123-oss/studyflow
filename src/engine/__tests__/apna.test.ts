@@ -121,24 +121,6 @@ describe('Apna College import', () => {
     expect(plan.logs.find((l) => l.itemId === merge.id)).toBeUndefined(); // already done in StudyFlow
   });
 
-  it('Skip removes an imported section from the plan, and mapping it back restores it with its progress', () => {
-    const ds = emptyDs();
-    apply(ds, planImport(ds, derive(ds), parseSnapshot(snapshot()), {}, '2026-12-17', id));
-    const practiceIds = ds.items.filter((i) => i.trackId === 'dsa-practice').map((i) => i.id).sort();
-    expect(derive(ds).tracks.get('dsa-practice')!.itemsDone).toBe(1);
-    const skip = planImport(ds, derive(ds), parseSnapshot(snapshot()), { ...ds.settings.apnaMapping!, [sectionKey('sigmax', 'practice')]: SKIP }, '2026-12-18', id);
-    expect(skip.removedBySkip).toBe(2);
-    apply(ds, skip);
-    expect(derive(ds).tracks.get('dsa-practice')!.itemsTotal).toBe(0);
-    const back = planImport(ds, derive(ds), parseSnapshot(snapshot()), { ...ds.settings.apnaMapping!, [sectionKey('sigmax', 'practice')]: 'dsa-practice' }, '2026-12-19', id);
-    expect(back.logs).toHaveLength(0); // no duplicate completion for the restored lecture
-    apply(ds, back);
-    const d = derive(ds);
-    expect(ds.items.filter((i) => i.trackId === 'dsa-practice' && !i.deleted).map((i) => i.id).sort()).toEqual(practiceIds);
-    expect(d.tracks.get('dsa-practice')!.itemsDone).toBe(1);
-    expect(ds.items.every((i) => i.updatedAt !== -1)).toBe(true);
-  });
-
   it('counts a video watched to 90% as done even if Apna College did not mark it', () => {
     const ds = emptyDs();
     const raw = JSON.parse(snapshot());
@@ -156,7 +138,6 @@ describe('Apna College import', () => {
     const fresh = planImport(ds, derive(ds), snap, {}, '2026-12-22', id);
     expect(fresh.mapping[sectionKey('sigmax', 'live')]).toBe('java-dsa');
     expect(fresh.items.find((i) => i.title.startsWith('GSoC'))!.durationMin).toBe(171);
-    // a mapping saved under the old defaults: Live Sessions skipped, Welcome skipped, and one choice you made yourself
     const old = { [sectionKey('sigmax', 'live')]: SKIP, [sectionKey('sigmax', 'welcome')]: SKIP, [sectionKey('sigmax', 'practice')]: SKIP };
     const m = migrateMapping(old, snap, 1);
     expect(m.mapping[sectionKey('sigmax', 'live')]).toBe('java-dsa');

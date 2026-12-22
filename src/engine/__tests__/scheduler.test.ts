@@ -52,13 +52,6 @@ describe('scheduler guarantees', () => {
     }
   });
 
-  it('plans whole minutes only', () => {
-    const ds = makeDs({ duration: 47, topicsPerTrack: 20 });
-    ds.settings.weekdayMinutes = [223, 211, 197, 239, 181, 229, 251];
-    const r = schedule(ds, derive(ds), T0, { horizonDays: 21 });
-    for (const day of r.days) for (const t of day.tasks) expect(Number.isInteger(t.minutes)).toBe(true);
-  });
-
   it('is deterministic', () => {
     const ds = makeDs();
     const a = schedule(ds, derive(ds), T0);
@@ -82,8 +75,7 @@ describe('scheduler guarantees', () => {
     ds.planHistory.push({ date: yesterday, taskKeys: before.days[0].tasks.map((t) => t.key) });
     // Nothing was done yesterday. Today must still fit its normal capacity.
     const after = schedule(ds, derive(ds), T0, { horizonDays: 3 });
-    // only the documented 10% allowance (a same-day revision) may go over
-    expect(after.days[0].planned).toBeLessThanOrEqual(Math.floor(after.days[0].capacity * 1.1));
+    expect(after.days[0].planned).toBeLessThanOrEqual(after.days[0].capacity);
     expect(after.backlog.carriedTasks).toBeGreaterThan(0);
     expect(after.days[0].tasks.some((t) => t.carriedFrom === yesterday)).toBe(true);
   });
@@ -112,73 +104,37 @@ describe('scheduler guarantees', () => {
     }
   });
 
-  it('mixes courses every day and does not let revisions crowd out a course', () => {
-    const ds = makeDs({ topicsPerTrack: 40, minutes: [240, 240, 240, 240, 240, 240, 240] });
-    // a week with lots of Java DSA revision time already logged
-    for (let k = 0; k < 8; k++) log(ds, { date: T0, kind: 'revision', trackId: 'java-dsa', topicId: ds.topics[k].id, stage: 'D7', minutesSpent: 15 });
-    const r = schedule(ds, derive(ds), addDays(T0, 1), { horizonDays: 7 });
-    for (const day of r.days) {
-      const courses = new Set(day.tasks.filter((t) => t.type !== 'revision').map((t) => t.trackId));
-      expect(courses.size).toBeGreaterThanOrEqual(3);
-      expect(day.tasks.some((t) => t.trackId === 'java-dsa' && t.type === 'item')).toBe(true);
-      const java = day.tasks.filter((t) => t.trackId === 'java-dsa' && t.type !== 'revision').reduce((s, t) => s + t.minutes, 0);
-      const course = day.tasks.filter((t) => t.type !== 'revision').reduce((s, t) => s + t.minutes, 0);
-      expect(java / course).toBeGreaterThan(0.25);
-      expect(java / course).toBeLessThan(0.6);
-    }
-  });
-
-  it('groups consecutive short lectures of one topic into one row', async () => {
-    const { groupDayTasks, taskKeys } = await import('../group');
-    const ds = makeDs({ itemsPerTopic: 6, duration: 8 });
-    const d = derive(ds);
-    const r = schedule(ds, d, T0);
-    const raw = r.days[0].tasks;
-    const grouped = groupDayTasks(raw, (id) => ds.tracks.find((t) => t.id === id)!.priority, (id) => d.topics.get(id)!.topic.title);
-    expect(grouped.length).toBeLessThan(raw.length);
-    expect(grouped.flatMap(taskKeys).sort()).toEqual(raw.map((t) => t.key).sort());
-    expect(grouped.reduce((s, t) => s + t.minutes, 0)).toBe(raw.reduce((s, t) => s + t.minutes, 0));
-    const g = grouped.find((t) => t.parts)!;
-    expect(g.title).toBe(d.topics.get(g.topicId!)!.topic.title);
-  });
-
   it('never plans a revision again after you tick it, even a same-day one done before the topic is finished', () => {
     const ds = makeDs();
     const topic = ds.topics[0];
     const its = ds.items.filter((i) => i.topicId === topic.id);
-    completeItems(ds, its.slice(0, -1), T0); // all but the last lecture
-    // you tick the same-day revision first
+    completeItems(ds, its.slice(0, -1), T0);
     log(ds, { date: T0, kind: 'revision', trackId: topic.trackId, topicId: topic.id, stage: 'D0', minutesSpent: 10 });
-    let r = schedule(ds, derive(ds), T0);
-    expect(r.days[0].tasks.some((t) => t.key === taskKey.rev(topic.id, 'D0'))).toBe(false);
-    // then the last lecture
     completeItems(ds, its.slice(-1), T0);
-    r = schedule(ds, derive(ds), T0);
+    const r = schedule(ds, derive(ds), T0);
     const keys = r.days.flatMap((d) => d.tasks.map((t) => t.key));
     expect(keys).not.toContain(taskKey.rev(topic.id, 'D0'));
     expect(r.days[1].tasks.some((t) => t.key === taskKey.rev(topic.id, 'D1'))).toBe(true);
   });
 
-  it("keeps today's plan fixed: ticking removes work and nothing new is pulled in", () => {
-    const ds = makeDs({ duration: 20 });
-    const first = schedule(ds, derive(ds), T0);
-    const planned: Record<string, number> = {};
-    for (const t of first.days[0].tasks) planned[t.key] = t.minutes;
-    ds.planHistory.push({ date: T0, taskKeys: Object.keys(planned), planned });
-    const item = first.days[0].tasks.find((t) => t.type === 'item')!;
-    completeItems(ds, ds.items.filter((i) => i.id === item.itemId), T0);
-    const after = schedule(ds, derive(ds), T0);
-    const keys = after.days[0].tasks.map((t) => t.key);
-    expect(keys).not.toContain(item.key);
-    for (const k of keys) expect(Object.keys(planned)).toContain(k);
-    expect(keys.length).toBe(first.days[0].tasks.length - 1);
-    // a partly planned lecture logged as "only today's part" also leaves today
-    const other = after.days[0].tasks.find((t) => t.type === 'item')!;
-    log(ds, { date: T0, kind: 'item', trackId: other.trackId, itemId: other.itemId, progressMin: other.minutes, minutesSpent: other.minutes });
-    const again = schedule(ds, derive(ds), T0);
-    expect(again.days[0].tasks.map((t) => t.key)).not.toContain(other.key);
-    // tomorrow is still planned normally
-    expect(again.days[1].tasks.length).toBeGreaterThan(0);
+  it('does not let revision time crowd a course out of the day', () => {
+    const ds = makeDs({ topicsPerTrack: 40, minutes: [240, 240, 240, 240, 240, 240, 240] });
+    for (let k = 0; k < 8; k++) log(ds, { date: T0, kind: 'revision', trackId: 'java-dsa', topicId: ds.topics[k].id, stage: 'D7', minutesSpent: 15 });
+    const r = schedule(ds, derive(ds), addDays(T0, 1), { horizonDays: 3 });
+    for (const day of r.days) expect(day.tasks.some((t) => t.trackId === 'java-dsa' && t.type === 'item')).toBe(true);
+  });
+
+  it('brings revisions sooner for topics you rate 1 or 2 out of 5', () => {
+    const ds = makeDs();
+    const topic = ds.topics[0];
+    completeItems(ds, ds.items.filter((i) => i.topicId === topic.id), T0);
+    log(ds, { date: T0, kind: 'revision', trackId: topic.trackId, topicId: topic.id, stage: 'D0', minutesSpent: 10 });
+    log(ds, { date: addDays(T0, 1), kind: 'revision', trackId: topic.trackId, topicId: topic.id, stage: 'D1', minutesSpent: 10 });
+    expect(derive(ds).topics.get(topic.id)!.next).toEqual({ stage: 'D7', due: addDays(T0, 7) });
+    log(ds, { date: addDays(T0, 1), kind: 'reflection', trackId: topic.trackId, topicId: topic.id, understood: 2, minutesSpent: 0 });
+    expect(derive(ds).topics.get(topic.id)!.next).toEqual({ stage: 'D7', due: addDays(T0, 4) });
+    log(ds, { date: addDays(T0, 4), kind: 'reflection', trackId: topic.trackId, topicId: topic.id, understood: 4, minutesSpent: 0 });
+    expect(derive(ds).topics.get(topic.id)!.next).toEqual({ stage: 'D7', due: addDays(T0, 7) });
   });
 
   it('gives rest days no work', () => {

@@ -1,5 +1,5 @@
 import { addDays, diffDays, fmtLong, fmtMinutes, fmtShort, startOfWeek, weekday } from './dates';
-import { STAGE_GAP, STAGE_LABEL, type Derived, live, nextRevision } from './derive';
+import { STAGE_LABEL, type Derived, live, nextRevision, stageGap } from './derive';
 import type { Dataset, DayPlan, ISODate, PlannedTask, RevisionStage, TaskType, Track } from './types';
 import { REVISION_STAGES } from './types';
 
@@ -225,16 +225,6 @@ export function schedule(
 
   // ---------- simulation ----------
   const loggedToday = minutesLogged(ds, todayDate);
-  // Today's plan is fixed when it's first made: ticks remove work, nothing new is pulled in.
-  const frozen = ds.planHistory.find((h) => h.date === todayDate && !h.deleted && h.planned)?.planned;
-  const todayLogs = live(ds.logs).filter((l) => l.date === todayDate && !l.backfill);
-  const loggedTodayFor = (key: string) => {
-    const [kind, id] = key.split(':');
-    if (kind === 'item') return todayLogs.filter((l) => l.kind === 'item' && l.itemId === id).reduce((a, l) => a + (l.progressMin ?? 0), 0);
-    if (kind === 'prac') return todayLogs.filter((l) => l.kind === 'practice' && l.topicId === id).reduce((a, l) => a + (l.minutesSpent || 0), 0);
-    if (kind === 'impl') return todayLogs.filter((l) => l.kind === 'implement' && l.topicId === id).reduce((a, l) => a + (l.minutesSpent || 0), 0);
-    return 0;
-  };
   const days: DayPlan[] = [];
   const eta = new Map<string, ISODate | null>();
   const etaReason = new Map<string, string>();
@@ -242,7 +232,7 @@ export function schedule(
   const weekStartOf = (date: ISODate) => startOfWeek(date, st.weekStartsOn);
   let weekStart = weekStartOf(todayDate);
   const plannedWeek = new Map<string, number>();
-  // This week's course work (not revisions or notes) counts toward the weekly minimum.
+  // This week's course work counts toward each course's share (revisions and notes don't).
   for (const l of live(ds.logs)) {
     if (l.backfill || l.date < weekStart || l.date > todayDate) continue;
     if (l.kind === 'revision' || l.kind === 'reflection') continue;
@@ -314,8 +304,8 @@ export function schedule(
         topicPending.set(q.topicId, left);
         const ts = d.topics.get(q.topicId);
         if (left === 0 && ts && !ts.watched) {
-          // Continue from any revision you already logged (e.g. a same-day one done early).
-          const nx = nextRevision(date, false, ts.revisionsDone);
+          // Continue from any revision already logged, so a ticked revision never comes back.
+          const nx = nextRevision(date, false, ts.revisionsDone, ts.weak);
           if (nx) addRev(q.topicId, nx.stage, nx.due < date ? date : nx.due);
         }
       }
@@ -330,7 +320,7 @@ export function schedule(
       const idx = REVISION_STAGES.indexOf(r.stage);
       if (idx < REVISION_STAGES.length - 1) {
         const next = REVISION_STAGES[idx + 1];
-        addRev(r.topicId, next, addDays(date, STAGE_GAP[next]));
+        addRev(r.topicId, next, addDays(date, stageGap(next, d.topics.get(r.topicId)?.weak)));
       }
     };
 
@@ -354,36 +344,6 @@ export function schedule(
       }
     }
 
-    // 1b. the rest of today's plan as it was first made
-    const isFrozenDay = i === 0 && !!frozen;
-    if (isFrozenDay) {
-      for (const [key, mins] of Object.entries(frozen!)) {
-        if (pinDate.has(key) && pinDate.get(key) !== date) continue;
-        if (tasks.some((t) => t.key === key)) continue;
-        if (key.startsWith('rev:')) {
-          const r = revs.find((x) => x.key === key && x.due <= date);
-          if (r) placeRevision(r, "Part of today's plan. ");
-          continue;
-        }
-        const left = mins - loggedTodayFor(key);
-        if (left <= 0) continue;
-        for (const q of queues.values()) {
-          const idx = q.findIndex((x) => x.key === key);
-          if (idx === -1) continue;
-          const task = q[idx];
-          const chunk = Math.min(left, task.remaining);
-          place(task, chunk, "Part of today's plan, set when you first opened StudyFlow today. Finished work is ticked off and nothing new is added until tomorrow (use Start fresh to rebuild today).");
-          task.remaining -= chunk;
-          task.started = true;
-          if (task.remaining <= 0) {
-            q.splice(idx, 1);
-            finishQTask(task);
-          }
-          break;
-        }
-      }
-    }
-
     // 2. due revisions within the revision budget
     if (cap > 0) {
       const budget = Math.min(cap, Math.max(cap * st.revisionCap, minRev));
@@ -399,115 +359,71 @@ export function schedule(
       }
     }
 
-    // 3. course time. What's left of the day is shared by your course weights,
-    //    so every day mixes your courses instead of one course taking a whole
-    //    day. A weekly minimum tops up a course that is falling short, and time
-    //    a course can't use goes to your highest-priority course with work left.
-    const nextTask = (t: Track) => {
-      const q = queues.get(t.id)!;
-      const qi = q.findIndex((x) => !pinnedLater(x.key, date));
-      return qi === -1 ? null : { q: q[qi], qi };
-    };
-    const splitChunk = (task: QTask, allowed: number): number => {
-      let chunk = Math.floor(Math.min(task.remaining, allowed));
-      if (chunk >= task.remaining) return task.remaining;
-      // Never leave a piece shorter than minChunk on either side of a split.
-      if (task.remaining - chunk < st.minChunkMin) chunk = task.remaining - st.minChunkMin;
-      return chunk >= st.minChunkMin ? chunk : 0;
-    };
-    const commit = (t: Track, nt: { q: QTask; qi: number }, chunk: number, why: string) => {
-      let what = '';
-      if (nt.q.type === 'item') {
-        what = nt.q.started ? 'Continues a lecture you already started. ' : `Next in ${t.short}. `;
-        if (chunk < nt.q.remaining) what += `Split: ${fmtMinutes(chunk)} now, ${fmtMinutes(nt.q.remaining - chunk)} on a later day. `;
-      } else if (nt.q.type === 'implement') {
-        what = 'You have watched this topic; coding it without help is what turns watching into mastery. ';
-      } else if (nt.q.type === 'practice') {
-        what = 'Problems solved without help count toward mastering this topic. ';
-      }
-      place(nt.q, chunk, what + why);
-      usedBy.set(t.id, (usedBy.get(t.id) ?? 0) + chunk);
-      nt.q.remaining -= chunk;
-      nt.q.started = true;
-      if (nt.q.remaining <= 0) {
-        queues.get(t.id)!.splice(nt.qi, 1);
-        finishQTask(nt.q);
-      }
-    };
-    const usedBy = new Map<string, number>();
-    const room0 = isFrozenDay ? 0 : cap - used;
-    if (room0 > 0) {
-      const active = tracks.filter((t) => nextTask(t));
-      const W = active.reduce((s, t) => s + t.weight, 0) || 1;
-      const daysLeft = Math.max(1, 7 - diffDays(date, weekStart));
-      const quota = new Map<string, number>();
-      const floorFor = new Set<string>();
-      const weekCourse = active.reduce((s, t) => s + (plannedWeek.get(t.id) ?? 0), 0);
-      for (const t of active) {
-        const share = (room0 * t.weight) / W;
-        // A course behind its share this week may get up to double its daily share,
-        // so it catches up gradually instead of taking over a whole day.
-        const behind = Math.max(0, (t.weight / W) * (weekCourse + room0) - (plannedWeek.get(t.id) ?? 0) - share);
-        const base = share + Math.min(behind, share);
-        const need = Math.max(0, t.minWeeklyMin - (plannedWeek.get(t.id) ?? 0)) / daysLeft;
-        if (need > base + 1) floorFor.add(t.id);
-        quota.set(t.id, Math.max(base, need));
-      }
-      const totalQuota = [...quota.values()].reduce((a, b) => a + b, 0);
-      if (totalQuota > room0) for (const [k, v] of quota) quota.set(k, (v * room0) / totalQuota);
-
-      // Phase 1: each course fills its share of today.
-      const blocked = new Set<string>();
-      for (let guard = 0; guard < 2000; guard++) {
-        const room = cap - used;
-        if (room <= 0) break;
-        let best: Track | null = null;
-        let bestLeft = 0;
-        for (const t of active) {
-          if (blocked.has(t.id)) continue;
-          const left = quota.get(t.id)! - (usedBy.get(t.id) ?? 0);
-          if (left > 0.5 && (left > bestLeft + 1e-9 || (Math.abs(left - bestLeft) < 1e-9 && best && t.priority < best.priority))) {
-            best = t;
-            bestLeft = left;
+    // 3. course time
+    const blocked = new Set<string>();
+    for (let guard = 0; guard < 200; guard++) {
+      const room = cap - used;
+      if (room <= 0) break;
+      const candidates: { t: Track; q: QTask; qi: number; chunk: number }[] = [];
+      for (const t of tracks) {
+        if (blocked.has(t.id)) continue;
+        const q = queues.get(t.id)!;
+        const qi = q.findIndex((x) => !pinnedLater(x.key, date));
+        if (qi === -1) continue;
+        const task = q[qi];
+        let chunk = Math.min(task.remaining, room);
+        if (chunk < task.remaining) {
+          // Never leave a piece shorter than minChunk on either side of a split.
+          if (task.remaining - chunk < st.minChunkMin) chunk = task.remaining - st.minChunkMin;
+          if (chunk < st.minChunkMin) {
+            blocked.add(t.id);
+            continue;
           }
         }
-        if (!best) break;
-        const nt = nextTask(best);
-        if (!nt) {
-          blocked.add(best.id);
-          continue;
-        }
-        const q = quota.get(best.id)!;
-        // A whole lecture may overshoot the share a little rather than be cut in two.
-        const slack = Math.max(10, q * 0.5);
-        let allowed = nt.q.remaining <= bestLeft + slack ? nt.q.remaining : Math.max(bestLeft, (usedBy.get(best.id) ?? 0) === 0 ? st.minChunkMin : 0);
-        allowed = Math.min(allowed, room);
-        const chunk = splitChunk(nt.q, allowed);
-        if (chunk <= 0) {
-          blocked.add(best.id);
-          continue;
-        }
-        const why = floorFor.has(best.id)
-          ? `Keeps ${best.name} moving: it needs at least ${fmtMinutes(best.minWeeklyMin)} a week.`
-          : `${best.name} gets ${best.weight}% of each day's course time (about ${fmtMinutes(q)} today).`;
-        commit(best, nt, chunk, why);
+        candidates.push({ t, q: task, qi, chunk });
       }
-
-      // Phase 2: time no course could use goes to the highest-priority course with work.
-      for (let guard = 0; guard < 2000; guard++) {
-        const room = cap - used;
-        if (room <= 0) break;
-        let placed = false;
-        for (const t of tracks) {
-          const nt = nextTask(t);
-          if (!nt) continue;
-          const chunk = splitChunk(nt.q, room);
-          if (chunk <= 0) continue;
-          commit(t, nt, chunk, `Spare time today goes to ${t.name}, your highest-priority course with work left.`);
-          placed = true;
-          break;
+      if (!candidates.length) break;
+      const W = candidates.reduce((s, c) => s + c.t.weight, 0) || 1;
+      const weekTotal = [...plannedWeek.values()].reduce((s, v) => s + v, 0);
+      const daysLeft = Math.max(1, 7 - diffDays(date, weekStart));
+      let best: (typeof candidates)[number] | null = null;
+      let bestScore = -Infinity;
+      let bestFloor = false;
+      for (const c of candidates) {
+        const mine = plannedWeek.get(c.t.id) ?? 0;
+        const share = (c.t.weight / W) * (weekTotal + c.chunk) - mine;
+        const floor = (c.t.minWeeklyMin - mine) / daysLeft;
+        const score = Math.max(share, floor);
+        if (score > bestScore + 1e-9 || (Math.abs(score - bestScore) < 1e-9 && best && c.t.priority < best.t.priority)) {
+          best = c;
+          bestScore = score;
+          bestFloor = floor > share;
         }
-        if (!placed) break;
+      }
+      const c = best!;
+      const mine = plannedWeek.get(c.t.id) ?? 0;
+      const below = Math.round((c.t.weight / W) * weekTotal - mine);
+      let why: string;
+      if (bestFloor) why = `Keeps ${c.t.name} moving: it needs at least ${fmtMinutes(c.t.minWeeklyMin)} a week.`;
+      else if (below > 0) why = `${c.t.name} is ${fmtMinutes(below)} below its ${c.t.weight}% share this week.`;
+      else if (candidates.length === 1) why = `${c.t.name} is the only course with work that fits here.`;
+      else why = `${c.t.name} has the highest share (${c.t.weight}%) among courses at their target.`;
+      let what = '';
+      if (c.q.type === 'item') {
+        if (c.q.started) what = 'Continues a lecture you already started. ';
+        else what = `Next in ${c.t.short}. `;
+        if (c.chunk < c.q.remaining) what += `Split: ${fmtMinutes(c.chunk)} now, ${fmtMinutes(c.q.remaining - c.chunk)} on a later day. `;
+      } else if (c.q.type === 'implement') {
+        what = 'You have watched this topic; coding it without help is what turns watching into mastery. ';
+      } else if (c.q.type === 'practice') {
+        what = 'Problems solved without help count toward mastering this topic. ';
+      }
+      place(c.q, c.chunk, what + why);
+      c.q.remaining -= c.chunk;
+      c.q.started = true;
+      if (c.q.remaining <= 0) {
+        queues.get(c.t.id)!.splice(c.qi, 1);
+        finishQTask(c.q);
       }
     }
 

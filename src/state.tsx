@@ -4,8 +4,6 @@ import { db } from './db';
 import { addDays, today as todayFn } from './engine/dates';
 import { derive, type Derived } from './engine/derive';
 import { schedule, type ScheduleResult } from './engine/scheduler';
-import { groupDayTasks } from './engine/group';
-import type { DayPlan } from './engine/types';
 import type { Dataset } from './engine/types';
 import { recordPlanHistory } from './store';
 import { publishWidget } from './sync';
@@ -15,8 +13,6 @@ export interface AppState {
   ds: Dataset;
   d: Derived;
   plan: ScheduleResult;
-  /** plan.days with short lectures of one topic grouped, for display */
-  days: DayPlan[];
   todayDate: string;
 }
 
@@ -63,12 +59,7 @@ export function AppProvider({ children, fallback }: { children: ReactNode; fallb
     if (!ds) return null;
     const d = derive(ds);
     const plan = schedule(ds, d, todayDate);
-    const prio = new Map(ds.tracks.map((t) => [t.id, t.priority]));
-    const days = plan.days.map((day) => ({
-      ...day,
-      tasks: groupDayTasks(day.tasks, (id) => prio.get(id) ?? 9, (id) => d.topics.get(id)?.topic.title ?? ''),
-    }));
-    return { ds, d, plan, days, todayDate };
+    return { ds, d, plan, todayDate };
   }, [ds, todayDate]);
 
   // Remember what was planned for today the first time we plan it, so
@@ -76,10 +67,8 @@ export function AppProvider({ children, fallback }: { children: ReactNode; fallb
   useEffect(() => {
     if (!value) return;
     const t = value.plan.days[0];
-    if (t && t.tasks.length && !value.ds.planHistory.some((h) => h.date === value.todayDate && h.planned)) {
-      const planned: Record<string, number> = {};
-      for (const x of t.tasks) planned[x.key] = (planned[x.key] ?? 0) + x.minutes;
-      void recordPlanHistory(value.todayDate, t.tasks.map((x) => x.key), planned);
+    if (t && t.tasks.length && !value.ds.planHistory.some((h) => h.date === value.todayDate)) {
+      void recordPlanHistory(value.todayDate, t.tasks.map((x) => x.key));
     }
   }, [value]);
 
@@ -95,10 +84,10 @@ export function AppProvider({ children, fallback }: { children: ReactNode; fallb
 }
 
 export function widgetPayload(s: AppState) {
-  const { ds, d, plan, days, todayDate } = s;
+  const { ds, d, plan, todayDate } = s;
   const trackName = new Map(ds.tracks.map((t) => [t.id, t.short]));
   const trackColor = new Map(ds.tracks.map((t) => [t.id, t.color]));
-  const day0 = days[0];
+  const day0 = plan.days[0];
   const weekStart = addDays(todayDate, -6);
   const week = [...minutesByTrackInRange(ds, weekStart, todayDate).values()].reduce((a, b) => a + b, 0);
   return {

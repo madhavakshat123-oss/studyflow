@@ -4,6 +4,9 @@ import { REVISION_STAGES } from './types';
 
 // Days after the previous stage was done. D0 is the day the topic was finished.
 export const STAGE_GAP: Record<RevisionStage, number> = { D0: 0, D1: 1, D7: 6, D30: 23 };
+// Topics you rate 1-2/5 come back sooner (day 0, 1, 4, 14 instead of 0, 1, 7, 30).
+export const WEAK_STAGE_GAP: Record<RevisionStage, number> = { D0: 0, D1: 1, D7: 3, D30: 10 };
+export const stageGap = (stage: RevisionStage, weak = false) => (weak ? WEAK_STAGE_GAP : STAGE_GAP)[stage];
 export const STAGE_LABEL: Record<RevisionStage, string> = {
   D0: 'Same-day',
   D1: 'Next-day',
@@ -33,6 +36,7 @@ export interface TopicState {
   watchedOn?: ISODate;
   backfilled: boolean;
   understood?: number;
+  weak: boolean; // latest understanding rating is 1 or 2: revise sooner
   implemented: boolean;
   attempted: number;
   solvedUnaided: number;
@@ -73,6 +77,7 @@ export function nextRevision(
   watchedOn: ISODate | undefined,
   backfilled: boolean,
   done: Partial<Record<RevisionStage, ISODate>>,
+  weak = false,
 ): NextRevision | undefined {
   if (!watchedOn) return undefined;
   let lastIdx = -1;
@@ -87,7 +92,7 @@ export function nextRevision(
   if (lastIdx === REVISION_STAGES.length - 1) return undefined;
   const stage = REVISION_STAGES[lastIdx + 1];
   const base = done[REVISION_STAGES[lastIdx]]!;
-  return { stage, due: addDays(base, STAGE_GAP[stage]) };
+  return { stage, due: addDays(base, stageGap(stage, weak)) };
 }
 
 export function derive(ds: Dataset): Derived {
@@ -135,6 +140,7 @@ export function derive(ds: Dataset): Derived {
       itemsDone: 0,
       watched: false,
       backfilled: false,
+      weak: false,
       implemented: false,
       attempted: 0,
       solvedUnaided: 0,
@@ -173,7 +179,8 @@ export function derive(ds: Dataset): Derived {
       ts.watchedOn = ld.date;
       ts.backfilled = ld.backfill;
     }
-    ts.next = nextRevision(ts.watchedOn, ts.backfilled, ts.revisionsDone);
+    ts.weak = ts.understood != null && ts.understood <= 2;
+    ts.next = nextRevision(ts.watchedOn, ts.backfilled, ts.revisionsDone, ts.weak);
     const steps: boolean[] = [ts.watched, (ts.understood ?? 0) >= 4, !!(ts.revisionsDone.D7 || ts.revisionsDone.D30)];
     if (track?.mastery.implement) steps.push(ts.implemented);
     if (track?.mastery.practice && ts.topic.problemsTarget > 0) steps.push(ts.solvedUnaided >= ts.topic.problemsTarget);
