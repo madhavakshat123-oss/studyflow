@@ -176,7 +176,7 @@ describe('Apna College import', () => {
         }),
       });
       const el = (): any => {
-        const e: any = { children: [] as any[], style: { cssText: '' }, _t: '', appendChild: (c: any) => e.children.push(c), remove() {}, select() {} };
+        const e: any = { children: [] as any[], style: { cssText: '' }, _t: '', appendChild: (c: any) => e.children.push(c), remove() {}, select() {}, focus() {}, setAttribute() {} };
         Object.defineProperty(e, 'textContent', { get: () => e._t + e.children.map((c: any) => '\n' + c.textContent).join(''), set: (v: string) => { e._t = v; e.children = []; } });
         Object.defineProperty(e, 'innerHTML', { set: () => { e._t = ''; e.children = []; } });
         return e;
@@ -222,5 +222,39 @@ describe('Apna College import', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('bookmark Copy button says clearly whether it copied', async () => {
+    const fetch = async () => ({ ok: true, json: async () => ({ course: { title: 'T', sections: { s: { title: 'S', learningPath: [{ id: 'a', type: 'ivideo', unitTitle: 'A' }] } }, videos: {}, me: { unitProgress: {} } } }) });
+    const el = (): any => {
+      const e: any = { children: [] as any[], style: { cssText: '' }, _t: '', appendChild: (c: any) => e.children.push(c), remove() {}, select() {}, focus() {}, setAttribute() {} };
+      Object.defineProperty(e, 'textContent', { get: () => e._t + e.children.map((c: any) => '\n' + c.textContent).join(''), set: (v: string) => { e._t = v; e.children = []; } });
+      Object.defineProperty(e, 'innerHTML', { set: () => { e._t = ''; e.children = []; } });
+      return e;
+    };
+    const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); await new Promise((r) => globalThis.setTimeout(r, 0)); };
+    const open = async (navigator: any) => {
+      const body = el();
+      new Function('location', 'document', 'fetch', 'navigator', 'window', 'alert', 'localStorage', 'setTimeout', 'clearTimeout', bookmarkletSource(['t']))(
+        { hostname: 'apnacollege.in' }, { body, createElement: el }, fetch, navigator, {}, () => {}, { getItem: () => null, setItem() {} }, (f: () => void, ms?: number) => (ms === 300 ? f() : 0), () => {},
+      );
+      await tick();
+      const box = body.children[0];
+      const button = box.children.find((c: any) => c._t === 'Copy' || c._t === 'Copy again');
+      return { box, button };
+    };
+
+    let copiedText = '';
+    const good = await open({ clipboard: { writeText: async (t: string) => { copiedText = t; } } });
+    good.button.onclick();
+    await tick();
+    expect(good.button.textContent).toBe('Copied ✓');
+    expect(good.box.textContent).toContain('Now paste it in StudyFlow.');
+    expect(JSON.parse(copiedText).app).toBe('StudyFlow');
+
+    const failing = await open({ clipboard: { writeText: async () => { throw new Error('denied'); } } });
+    failing.button.onclick();
+    await tick();
+    expect(failing.box.textContent).toContain('Couldn’t copy automatically');
   });
 });

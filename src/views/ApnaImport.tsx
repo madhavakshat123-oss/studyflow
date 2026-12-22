@@ -15,6 +15,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
   const [upgraded, setUpgraded] = useState<string[]>([]);
   const [showSetup, setShowSetup] = useState(!ds.settings.apnaLastImport);
   const [busy, setBusy] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
   const courseIds = ds.settings.apnaCourses ?? DEFAULT_APNA_COURSES;
   const tracks = ds.tracks.filter((t) => !t.deleted && t.active).sort((a, b) => a.priority - b.priority);
   const link = useMemo(() => bookmarkletURL(courseIds), [courseIds]);
@@ -81,10 +82,24 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
                 StudyFlow: copy progress
               </a>
               <div className="tiny faint" style={{ marginTop: 4 }}>
-                On iPhone: bookmark any page, edit the bookmark, and replace its address with the copied code.{' '}
-                <button className="btn ghost sm" style={{ minHeight: 0, padding: '0 4px' }} onClick={async () => { await navigator.clipboard.writeText(link); toast('Bookmark code copied'); }}>
-                  Copy code
+                Using StudyFlow from the Dock, or already have the bookmark? Click{' '}
+                <button
+                  className="btn ghost sm"
+                  style={{ minHeight: 0, padding: '0 4px', color: codeCopied ? 'var(--good)' : undefined }}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      setCodeCopied(true);
+                      toast('Bookmark code copied ✓ Now paste it into the bookmark in Safari');
+                      window.setTimeout(() => setCodeCopied(false), 2500);
+                    } catch {
+                      toast('Couldn’t copy. Click Copy code again.');
+                    }
+                  }}
+                >
+                  {codeCopied ? 'Copied ✓' : 'Copy code'}
                 </button>
+                , then in Safari right-click the bookmark → Edit Address… → Cmd+A, Cmd+V → Return. On iPhone: edit the bookmark and replace its address with the copied code.
               </div>
             </li>
             <li>
@@ -146,7 +161,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
           </div>
           {(snap.v ?? 1) < BOOKMARK_VERSION && (
             <div className="callout" style={{ marginTop: 10 }}>
-              Your bookmark is the old version. To see how much you moved since your last copy, open <b>How it works</b> above and drag the new <b>StudyFlow: copy progress</b> button onto the Favorites bar, then delete the old one. This import still works as usual.
+              Your bookmark is an old version. To get the progress card and copy confirmation, open <b>How it works</b> above, click <b>Copy code</b>, then in Safari right-click the bookmark → <b>Edit Address…</b> → paste. This import still works as usual.
             </div>
           )}
           {upgraded.length > 0 && <p className="tiny" style={{ color: '#64aaff' }}>Now included: {upgraded.join(', ')} (with the GSoC mentorship recording). Change it under "Which course each section feeds" if you prefer.</p>}
