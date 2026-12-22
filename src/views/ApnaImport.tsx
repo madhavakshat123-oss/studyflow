@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, parseSnapshot, planImport, sectionKey, SKIP, unitKind, type ApnaSnapshot } from '../engine/apna';
+import { bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, migrateMapping, parseSnapshot, planImport, sectionKey, SKIP, unitDone, unitKind, type ApnaSnapshot } from '../engine/apna';
 import { fmtMinutes } from '../engine/dates';
 import { useApp } from '../state';
 import { applyApnaImport, uid, undoLogs } from '../store';
@@ -12,6 +12,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [text, setText] = useState('');
   const [mapping, setMapping] = useState<Record<string, string>>(ds.settings.apnaMapping ?? {});
+  const [upgraded, setUpgraded] = useState<string[]>([]);
   const [showSetup, setShowSetup] = useState(!ds.settings.apnaLastImport);
   const [busy, setBusy] = useState(false);
   const courseIds = ds.settings.apnaCourses ?? DEFAULT_APNA_COURSES;
@@ -20,7 +21,11 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
 
   const load = (raw: string) => {
     try {
-      setSnap(parseSnapshot(raw));
+      const parsed = parseSnapshot(raw);
+      const m = migrateMapping(ds.settings.apnaMapping ?? {}, parsed, ds.settings.apnaDefaultsVersion ?? 1);
+      setMapping(m.mapping);
+      setUpgraded(m.changed);
+      setSnap(parsed);
       setError('');
     } catch (e: any) {
       setError(e.message);
@@ -139,6 +144,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
             })}
             {Object.keys(plan.perTrack).length === 0 && !plan.removedBySkip && <div className="empty small">No changes.</div>}
           </div>
+          {upgraded.length > 0 && <p className="tiny" style={{ color: '#64aaff' }}>Now included: {upgraded.join(', ')} (e.g. the GSoC mentorship recording). Change it under "Which course each section feeds" if you prefer.</p>}
           {plan.removedBySkip > 0 && <p className="tiny" style={{ color: '#ffd60a' }}>{plan.removedBySkip} lecture{plan.removedBySkip > 1 ? 's' : ''} will leave your plan because their section is set to Skip. Set it back to a course to restore them with their progress.</p>}
           {plan.noDuration > 0 && <p className="tiny faint">{plan.noDuration} video{plan.noDuration > 1 ? 's have' : ' has'} no length on Apna College; 30 minutes is used. You can edit any lecture's minutes in Courses.</p>}
 
@@ -152,7 +158,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
                     const key = sectionKey(c.id, s.id);
                     const value = mapping[key] ?? defaultTrackFor(c, s);
                     const study = s.units.filter((u) => unitKind(u.type)).length;
-                    const done = s.units.filter((u) => unitKind(u.type) && u.completed).length;
+                    const done = s.units.filter((u) => unitKind(u.type) && unitDone(u)).length;
                     return (
                       <div className="row" key={key}>
                         <div className="row-main">

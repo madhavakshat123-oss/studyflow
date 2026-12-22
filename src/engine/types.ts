@@ -105,6 +105,7 @@ export interface Settings extends SyncMeta {
   apnaMapping?: Record<string, string>; // '<course>:<section>' -> track id or 'skip'
   apnaSince?: ISODate; // first import day: earlier completions count as done before StudyFlow
   apnaLastImport?: number;
+  apnaDefaultsVersion?: number; // which set of default section choices the saved mapping came from
 }
 
 export interface PlanHistory {

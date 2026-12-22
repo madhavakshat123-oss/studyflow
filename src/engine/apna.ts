@@ -82,10 +82,13 @@ export function parseSnapshot(text: string): ApnaSnapshot {
 
 export const sectionKey = (courseId: string, sectionId: string) => `${courseId}:${sectionId}`;
 
-/** Sensible starting mapping; you can change every section in the import screen. */
-export function defaultTrackFor(course: ApnaCourse, section: ApnaSection): string {
+/** Sensible starting mapping; you can change every section in the import screen.
+ *  Version 2 includes "Live Sessions" (orientation, mentorship and GSoC recordings). */
+export const APNA_DEFAULTS_VERSION = 2;
+export function defaultTrackFor(course: ApnaCourse, section: ApnaSection, version = APNA_DEFAULTS_VERSION): string {
   const t = section.title.toLowerCase();
-  if (/welcome|telegram|live session|certificate|feedback|mentorship|upcoming|installation/.test(t)) return SKIP;
+  const skipTitle = version < 2 ? /welcome|telegram|live session|certificate|feedback|mentorship|upcoming|installation/ : /welcome|telegram|certificate|feedback|mentorship session|upcoming|installation/;
+  if (skipTitle.test(t)) return SKIP;
   const c = `${course.id} ${course.title}`.toLowerCase();
   if (/hinglish|c\+\+|cpp|plus-library|plus library/.test(c)) return SKIP;
   if (/aptitude/.test(c)) return 'aptitude';
@@ -93,6 +96,35 @@ export function defaultTrackFor(course: ApnaCourse, section: ApnaSection): strin
   if (/practice session/.test(t)) return 'dsa-practice';
   if (/sigma|dsa|java/.test(c)) return 'java-dsa';
   return SKIP;
+}
+
+/**
+ * Upgrade a saved mapping to the current defaults: a section whose saved choice is
+ * exactly the old default (so you never changed it) takes the new default. Choices
+ * you made yourself are kept.
+ */
+export function migrateMapping(mapping: Record<string, string>, snap: ApnaSnapshot, fromVersion: number) {
+  const out = { ...mapping };
+  const changed: string[] = [];
+  if (fromVersion >= APNA_DEFAULTS_VERSION) return { mapping: out, changed };
+  for (const c of snap.courses) {
+    for (const s of c.sections) {
+      const key = sectionKey(c.id, s.id);
+      if (!(key in out)) continue;
+      const before = defaultTrackFor(c, s, fromVersion);
+      const now = defaultTrackFor(c, s);
+      if (out[key] === before && now !== before) {
+        out[key] = now;
+        changed.push(s.title);
+      }
+    }
+  }
+  return { mapping: out, changed };
+}
+
+/** Done on Apna College, or a video watched to at least 90% (Apna College sometimes misses those). */
+export function unitDone(u: ApnaUnit): boolean {
+  return u.completed || (unitKind(u.type) === 'lecture' && u.durationSec > 0 && u.activeSec >= u.durationSec * 0.9);
 }
 
 export function unitKind(type: string): ItemKind | null {
@@ -220,7 +252,7 @@ export function planImport(
 
         // Hidden (skipped) lectures aren't in the derived state, so also check the logs directly.
         const done = existing ? d.items.get(existing.id)?.done || completedByLog.has(existing.id) : false;
-        if (u.completed && !done) {
+        if (unitDone(u) && !done) {
           let when = u.latestAt > 0 ? toISO(new Date(u.latestAt * 1000)) : todayDate;
           if (when > todayDate) when = todayDate;
           const remaining = existing ? (d.items.get(existing.id)?.remaining ?? item.durationMin) : item.durationMin;

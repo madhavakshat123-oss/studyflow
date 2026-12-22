@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookmarkletSource, bookmarkletURL, parseSnapshot, planImport, SKIP, sectionKey } from '../apna';
+import { bookmarkletSource, bookmarkletURL, migrateMapping, parseSnapshot, planImport, SKIP, sectionKey } from '../apna';
 import { derive } from '../derive';
 import { defaultSettings, defaultTracks } from '../defaults';
 import { schedule } from '../scheduler';
@@ -137,6 +137,33 @@ describe('Apna College import', () => {
     expect(ds.items.filter((i) => i.trackId === 'dsa-practice' && !i.deleted).map((i) => i.id).sort()).toEqual(practiceIds);
     expect(d.tracks.get('dsa-practice')!.itemsDone).toBe(1);
     expect(ds.items.every((i) => i.updatedAt !== -1)).toBe(true);
+  });
+
+  it('counts a video watched to 90% as done even if Apna College did not mark it', () => {
+    const ds = emptyDs();
+    const raw = JSON.parse(snapshot());
+    raw.courses[0].sections[2].units[2] = ['s2', 'Merge Sort', 'ivideo', 2700, 0, 2600, ts('2026-12-18')];
+    const plan = planImport(ds, derive(ds), parseSnapshot(JSON.stringify(raw)), {}, '2026-12-19', id);
+    const merge = plan.items.find((i) => i.title === 'Merge Sort')!;
+    expect(plan.logs.some((l) => l.itemId === merge.id && l.complete)).toBe(true);
+  });
+
+  it('includes Live Sessions (GSoC recording) by default and upgrades an untouched old Skip', () => {
+    const raw = JSON.parse(snapshot());
+    raw.courses[0].sections.splice(1, 0, { id: 'live', title: 'Live Sessions', units: [['g1', 'GSoC Mentorship Session (Recording)', 'ivideo', 10260, 0, 0, 0], ['g2', 'Feedback form for GSoC Session', 'pdf', 0, 0, 0, 0]] });
+    const snap = parseSnapshot(JSON.stringify(raw));
+    const ds = emptyDs();
+    const fresh = planImport(ds, derive(ds), snap, {}, '2026-12-22', id);
+    expect(fresh.mapping[sectionKey('sigmax', 'live')]).toBe('java-dsa');
+    expect(fresh.items.find((i) => i.title.startsWith('GSoC'))!.durationMin).toBe(171);
+    // a mapping saved under the old defaults: Live Sessions skipped, Welcome skipped, and one choice you made yourself
+    const old = { [sectionKey('sigmax', 'live')]: SKIP, [sectionKey('sigmax', 'welcome')]: SKIP, [sectionKey('sigmax', 'practice')]: SKIP };
+    const m = migrateMapping(old, snap, 1);
+    expect(m.mapping[sectionKey('sigmax', 'live')]).toBe('java-dsa');
+    expect(m.mapping[sectionKey('sigmax', 'welcome')]).toBe(SKIP);
+    expect(m.mapping[sectionKey('sigmax', 'practice')]).toBe(SKIP); // your own choice is kept
+    expect(m.changed).toEqual(['Live Sessions']);
+    expect(migrateMapping(old, snap, 2).changed).toHaveLength(0);
   });
 
   it('builds a bookmark that only runs on apnacollege.in and carries no personal fields', () => {

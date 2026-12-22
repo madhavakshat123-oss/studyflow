@@ -341,6 +341,6 @@ export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) 
   await putRecords('topics', plan.topics);
   await putRecords('items', plan.items);
   const ids = await addLogs(plan.logs);
-  await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now() });
+  await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now(), apnaDefaultsVersion: (await import('./engine/apna')).APNA_DEFAULTS_VERSION });
   return ids;
 }
