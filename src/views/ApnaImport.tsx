@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, migrateMapping, parseSnapshot, planImport, sectionKey, SKIP, unitDone, unitKind, type ApnaSnapshot } from '../engine/apna';
+import { BOOKMARK_VERSION, bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, migrateMapping, parseSnapshot, planImport, sectionKey, SKIP, unitDone, unitKind, type ApnaSnapshot } from '../engine/apna';
 import { fmtMinutes } from '../engine/dates';
 import { useApp } from '../state';
 import { applyApnaImport, uid, undoLogs } from '../store';
@@ -88,7 +88,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
               </div>
             </li>
             <li>
-              <b style={{ color: 'var(--text)' }}>Each day:</b> open apnacollege.in in Safari (logged in) and click the bookmark. It reads your three courses and copies them.
+              <b style={{ color: 'var(--text)' }}>Each day:</b> open apnacollege.in in Safari (logged in) and click the bookmark. It reads your three courses, copies them, and shows how much each course moved since your last copy.
             </li>
             <li>
               Come back here and tap <b style={{ color: 'var(--text)' }}>Paste</b>, check the preview, then <b style={{ color: 'var(--text)' }}>Apply</b>. Your plan, reminders and widget update.
@@ -96,7 +96,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
           </ol>
         )}
         <p className="tiny faint" style={{ marginBottom: 0 }}>
-          The bookmark reads course outlines and your per-lecture progress only (no name, email or password) and sends nothing anywhere: the data goes to your clipboard and into StudyFlow on this device.
+          The bookmark reads course outlines and your per-lecture progress only (no name, email or password) and sends nothing anywhere: the data goes to your clipboard and into StudyFlow on this device. To show your progress since last time, it keeps only the lecture counts from your last copy in Safari on this device.
         </p>
       </div>
 
@@ -144,6 +144,11 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
             })}
             {Object.keys(plan.perTrack).length === 0 && <div className="empty small">No changes.</div>}
           </div>
+          {(snap.v ?? 1) < BOOKMARK_VERSION && (
+            <div className="callout" style={{ marginTop: 10 }}>
+              Your bookmark is the old version. To see how much you moved since your last copy, open <b>How it works</b> above and drag the new <b>StudyFlow: copy progress</b> button onto the Favorites bar, then delete the old one. This import still works as usual.
+            </div>
+          )}
           {upgraded.length > 0 && <p className="tiny" style={{ color: '#64aaff' }}>Now included: {upgraded.join(', ')} (with the GSoC mentorship recording). Change it under "Which course each section feeds" if you prefer.</p>}
           {plan.noDuration > 0 && <p className="tiny faint">{plan.noDuration} video{plan.noDuration > 1 ? 's have' : ' has'} no length on Apna College; 30 minutes is used. You can edit any lecture's minutes in Courses.</p>}
 

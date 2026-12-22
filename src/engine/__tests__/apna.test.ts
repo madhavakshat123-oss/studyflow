@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bookmarkletSource, bookmarkletURL, migrateMapping, parseSnapshot, planImport, SKIP, sectionKey } from '../apna';
 import { derive } from '../derive';
 import { defaultSettings, defaultTracks } from '../defaults';
@@ -156,5 +156,71 @@ describe('Apna College import', () => {
     const url = bookmarkletURL(['sigmax', 'aptitude-qs-library']);
     expect(url.startsWith('javascript:')).toBe(true);
     expect(() => new Function(decodeURIComponent(url.slice('javascript:'.length)))).not.toThrow();
+  });
+
+  it('bookmark shows progress since the last copy, and a quick re-click keeps the same starting point', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const store = new Map<string, string>();
+      const localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+      let progress: Record<string, any> = {};
+      const fetch = async () => ({
+        ok: true,
+        json: async () => ({
+          course: {
+            title: 'Test Course',
+            sections: { s1: { title: 'Basics', learningPath: ['a', 'b', 'c', 'd'].map((id) => ({ id, type: 'ivideo', unitTitle: 'L ' + id })) } },
+            videos: { a: { duration: 600 }, b: { duration: 600 }, c: { duration: 600 }, d: { duration: 600 } },
+            me: { unitProgress: progress },
+          },
+        }),
+      });
+      const el = (): any => {
+        const e: any = { children: [] as any[], style: { cssText: '' }, _t: '', appendChild: (c: any) => e.children.push(c), remove() {}, select() {} };
+        Object.defineProperty(e, 'textContent', { get: () => e._t + e.children.map((c: any) => '\n' + c.textContent).join(''), set: (v: string) => { e._t = v; e.children = []; } });
+        Object.defineProperty(e, 'innerHTML', { set: () => { e._t = ''; e.children = []; } });
+        return e;
+      };
+      const run = async () => {
+        const body = el();
+        const document = { body, createElement: el };
+        new Function('location', 'document', 'fetch', 'navigator', 'window', 'alert', 'localStorage', 'setTimeout', bookmarkletSource(['test']))(
+          { hostname: 'www.apnacollege.in' }, document, fetch, {}, {}, () => {}, localStorage, (f: () => void) => f(),
+        );
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        await new Promise((r) => globalThis.setTimeout(r, 0));
+        return body.children[0].textContent as string;
+      };
+
+      vi.setSystemTime(new Date(2026, 11, 20, 9, 0));
+      progress = { a: { completed: true } };
+      const first = await run();
+      expect(first).toContain('Your progress now');
+      expect(first).toContain('Test Course: 25.0% (1/4)');
+      expect(first).toContain('Saved as your starting point');
+
+      vi.setSystemTime(new Date(2026, 11, 22, 21, 0));
+      progress = { a: { completed: true }, b: { completed: true }, c: { active_time: 560 } }; // c watched past 90%
+      const second = await run();
+      expect(second).toContain('Progress since your last copy');
+      expect(second).toContain('(2 days ago)');
+      expect(second).toContain('Test Course: 75.0% (3/4)');
+      expect(second).toContain('▲ +50.0% · 2 more done');
+
+      vi.setSystemTime(new Date(2026, 11, 22, 21, 10)); // clicked again 10 minutes later
+      const third = await run();
+      expect(third).toContain('(2 days ago)');
+      expect(third).toContain('▲ +50.0% · 2 more done');
+
+      vi.setSystemTime(new Date(2026, 11, 23, 8, 0)); // next day, nothing new
+      const fourth = await run();
+      expect(fourth).toContain('(yesterday)');
+      expect(fourth).toContain('no new lectures');
+
+      const saved = JSON.parse(store.get('studyflow-last-copy')!);
+      expect(Object.keys(saved.courses[0]).sort()).toEqual(['done', 'id', 'total']); // counts only
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
