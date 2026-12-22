@@ -142,6 +142,45 @@ describe('scheduler guarantees', () => {
     expect(g.title).toBe(d.topics.get(g.topicId!)!.topic.title);
   });
 
+  it('never plans a revision again after you tick it, even a same-day one done before the topic is finished', () => {
+    const ds = makeDs();
+    const topic = ds.topics[0];
+    const its = ds.items.filter((i) => i.topicId === topic.id);
+    completeItems(ds, its.slice(0, -1), T0); // all but the last lecture
+    // you tick the same-day revision first
+    log(ds, { date: T0, kind: 'revision', trackId: topic.trackId, topicId: topic.id, stage: 'D0', minutesSpent: 10 });
+    let r = schedule(ds, derive(ds), T0);
+    expect(r.days[0].tasks.some((t) => t.key === taskKey.rev(topic.id, 'D0'))).toBe(false);
+    // then the last lecture
+    completeItems(ds, its.slice(-1), T0);
+    r = schedule(ds, derive(ds), T0);
+    const keys = r.days.flatMap((d) => d.tasks.map((t) => t.key));
+    expect(keys).not.toContain(taskKey.rev(topic.id, 'D0'));
+    expect(r.days[1].tasks.some((t) => t.key === taskKey.rev(topic.id, 'D1'))).toBe(true);
+  });
+
+  it("keeps today's plan fixed: ticking removes work and nothing new is pulled in", () => {
+    const ds = makeDs({ duration: 20 });
+    const first = schedule(ds, derive(ds), T0);
+    const planned: Record<string, number> = {};
+    for (const t of first.days[0].tasks) planned[t.key] = t.minutes;
+    ds.planHistory.push({ date: T0, taskKeys: Object.keys(planned), planned });
+    const item = first.days[0].tasks.find((t) => t.type === 'item')!;
+    completeItems(ds, ds.items.filter((i) => i.id === item.itemId), T0);
+    const after = schedule(ds, derive(ds), T0);
+    const keys = after.days[0].tasks.map((t) => t.key);
+    expect(keys).not.toContain(item.key);
+    for (const k of keys) expect(Object.keys(planned)).toContain(k);
+    expect(keys.length).toBe(first.days[0].tasks.length - 1);
+    // a partly planned lecture logged as "only today's part" also leaves today
+    const other = after.days[0].tasks.find((t) => t.type === 'item')!;
+    log(ds, { date: T0, kind: 'item', trackId: other.trackId, itemId: other.itemId, progressMin: other.minutes, minutesSpent: other.minutes });
+    const again = schedule(ds, derive(ds), T0);
+    expect(again.days[0].tasks.map((t) => t.key)).not.toContain(other.key);
+    // tomorrow is still planned normally
+    expect(again.days[1].tasks.length).toBeGreaterThan(0);
+  });
+
   it('gives rest days no work', () => {
     const ds = makeDs();
     ds.settings.restDates = [addDays(T0, 2)];

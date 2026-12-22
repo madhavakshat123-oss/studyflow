@@ -76,8 +76,10 @@ export function AppProvider({ children, fallback }: { children: ReactNode; fallb
   useEffect(() => {
     if (!value) return;
     const t = value.plan.days[0];
-    if (t && t.tasks.length && !value.ds.planHistory.some((h) => h.date === value.todayDate)) {
-      void recordPlanHistory(value.todayDate, t.tasks.map((x) => x.key));
+    if (t && t.tasks.length && !value.ds.planHistory.some((h) => h.date === value.todayDate && h.planned)) {
+      const planned: Record<string, number> = {};
+      for (const x of t.tasks) planned[x.key] = (planned[x.key] ?? 0) + x.minutes;
+      void recordPlanHistory(value.todayDate, t.tasks.map((x) => x.key), planned);
     }
   }, [value]);
 

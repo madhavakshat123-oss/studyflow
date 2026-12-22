@@ -114,6 +114,7 @@ export interface PlanHistory {
   deleted?: boolean;
   date: ISODate;
   taskKeys: string[];
+  planned?: Record<string, number>; // today's plan as first made: task key -> minutes (keeps the day stable)
 }
 
 export interface Dataset {

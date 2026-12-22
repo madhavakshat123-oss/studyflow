@@ -1,5 +1,5 @@
 import { addDays, diffDays, fmtLong, fmtMinutes, fmtShort, startOfWeek, weekday } from './dates';
-import { STAGE_GAP, STAGE_LABEL, type Derived, live } from './derive';
+import { STAGE_GAP, STAGE_LABEL, type Derived, live, nextRevision } from './derive';
 import type { Dataset, DayPlan, ISODate, PlannedTask, RevisionStage, TaskType, Track } from './types';
 import { REVISION_STAGES } from './types';
 
@@ -225,6 +225,16 @@ export function schedule(
 
   // ---------- simulation ----------
   const loggedToday = minutesLogged(ds, todayDate);
+  // Today's plan is fixed when it's first made: ticks remove work, nothing new is pulled in.
+  const frozen = ds.planHistory.find((h) => h.date === todayDate && !h.deleted && h.planned)?.planned;
+  const todayLogs = live(ds.logs).filter((l) => l.date === todayDate && !l.backfill);
+  const loggedTodayFor = (key: string) => {
+    const [kind, id] = key.split(':');
+    if (kind === 'item') return todayLogs.filter((l) => l.kind === 'item' && l.itemId === id).reduce((a, l) => a + (l.progressMin ?? 0), 0);
+    if (kind === 'prac') return todayLogs.filter((l) => l.kind === 'practice' && l.topicId === id).reduce((a, l) => a + (l.minutesSpent || 0), 0);
+    if (kind === 'impl') return todayLogs.filter((l) => l.kind === 'implement' && l.topicId === id).reduce((a, l) => a + (l.minutesSpent || 0), 0);
+    return 0;
+  };
   const days: DayPlan[] = [];
   const eta = new Map<string, ISODate | null>();
   const etaReason = new Map<string, string>();
@@ -302,8 +312,11 @@ export function schedule(
       if (q.type === 'item' && q.topicId) {
         const left = (topicPending.get(q.topicId) ?? 0) - 1;
         topicPending.set(q.topicId, left);
-        if (left === 0 && !d.topics.get(q.topicId)?.watched) {
-          addRev(q.topicId, 'D0', date);
+        const ts = d.topics.get(q.topicId);
+        if (left === 0 && ts && !ts.watched) {
+          // Continue from any revision you already logged (e.g. a same-day one done early).
+          const nx = nextRevision(date, false, ts.revisionsDone);
+          if (nx) addRev(q.topicId, nx.stage, nx.due < date ? date : nx.due);
         }
       }
     };
@@ -338,6 +351,36 @@ export function schedule(
         q.splice(idx, 1);
         finishQTask(task);
         break;
+      }
+    }
+
+    // 1b. the rest of today's plan as it was first made
+    const isFrozenDay = i === 0 && !!frozen;
+    if (isFrozenDay) {
+      for (const [key, mins] of Object.entries(frozen!)) {
+        if (pinDate.has(key) && pinDate.get(key) !== date) continue;
+        if (tasks.some((t) => t.key === key)) continue;
+        if (key.startsWith('rev:')) {
+          const r = revs.find((x) => x.key === key && x.due <= date);
+          if (r) placeRevision(r, "Part of today's plan. ");
+          continue;
+        }
+        const left = mins - loggedTodayFor(key);
+        if (left <= 0) continue;
+        for (const q of queues.values()) {
+          const idx = q.findIndex((x) => x.key === key);
+          if (idx === -1) continue;
+          const task = q[idx];
+          const chunk = Math.min(left, task.remaining);
+          place(task, chunk, "Part of today's plan, set when you first opened StudyFlow today. Finished work is ticked off and nothing new is added until tomorrow (use Start fresh to rebuild today).");
+          task.remaining -= chunk;
+          task.started = true;
+          if (task.remaining <= 0) {
+            q.splice(idx, 1);
+            finishQTask(task);
+          }
+          break;
+        }
       }
     }
 
@@ -392,7 +435,7 @@ export function schedule(
       }
     };
     const usedBy = new Map<string, number>();
-    const room0 = cap - used;
+    const room0 = isFrozenDay ? 0 : cap - used;
     if (room0 > 0) {
       const active = tracks.filter((t) => nextTask(t));
       const W = active.reduce((s, t) => s + t.weight, 0) || 1;

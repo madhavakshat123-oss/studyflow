@@ -17,17 +17,29 @@ function emit() {
   for (const fn of listeners) fn();
 }
 
+async function writeRecords(kind: SyncKind, records: any[], now: number) {
+  for (const r of records) {
+    r.updatedAt = Math.max(now, (r.updatedAt ?? 0) + 1);
+    if (kind === 'planHistory') r.id = r.date;
+    await table(kind).put(r);
+    await db.outbox.put({ key: `${kind}:${r.id}`, kind, id: r.id, updatedAt: r.updatedAt });
+  }
+}
+
 /** Write records and queue them for sync, in one transaction. */
 export async function putRecords(kind: SyncKind, records: any[]) {
   if (!records.length) return;
+  await db.transaction('rw', table(kind), db.outbox, () => writeRecords(kind, records, Date.now()));
+  emit();
+}
+
+/** Several kinds of records in ONE transaction, so the app never sees a half-applied import. */
+export async function putRecordsBatch(groups: [SyncKind, any[]][]) {
+  const used = groups.filter(([, rows]) => rows.length);
+  if (!used.length) return;
   const now = Date.now();
-  await db.transaction('rw', table(kind), db.outbox, async () => {
-    for (const r of records) {
-      r.updatedAt = Math.max(now, (r.updatedAt ?? 0) + 1);
-      if (kind === 'planHistory') r.id = r.date;
-      await table(kind).put(r);
-      await db.outbox.put({ key: `${kind}:${r.id}`, kind, id: r.id, updatedAt: r.updatedAt });
-    }
+  await db.transaction('rw', [...new Set(used.map(([k]) => table(k))), db.outbox], async () => {
+    for (const [kind, rows] of used) await writeRecords(kind, rows, now);
   });
   emit();
 }
@@ -291,16 +303,17 @@ export async function toggleRestDate(date: string) {
 
 /** Clear carried-over history and moved tasks so the plan starts clean today. Progress is untouched. */
 export async function startFresh(todayDate: string) {
+  // Clear earlier days' carried-over history and today's fixed plan, so today is rebuilt.
   const history = (await db.planHistory.toArray()).filter((h) => !h.deleted && h.date <= todayDate);
   await putRecords('planHistory', history.map((h) => ({ ...h, deleted: true })));
   const pins = (await db.pins.toArray()).filter((p) => !p.deleted);
   await putRecords('pins', pins.map((p) => ({ ...p, deleted: true })));
 }
 
-export async function recordPlanHistory(date: string, taskKeys: string[]) {
+export async function recordPlanHistory(date: string, taskKeys: string[], planned: Record<string, number>) {
   const cur = await db.planHistory.get(date);
-  if (cur) return; // recorded (or cleared by "start fresh") for today
-  await putRecords('planHistory', [{ date, taskKeys, updatedAt: 0 }]);
+  if (cur && !cur.deleted && cur.planned) return; // today's plan is already fixed
+  await putRecords('planHistory', [{ date, taskKeys, planned, updatedAt: 0 }]);
 }
 
 // ---------- backup ----------
@@ -315,15 +328,18 @@ export async function importBackup(text: string) {
   if (parsed?.app !== 'StudyFlow' || !parsed.data) throw new Error('This is not a StudyFlow backup file.');
   const data = parsed.data as Dataset;
   let changed = 0;
+  const groups: [SyncKind, any[]][] = [];
+  // Restoring onto a copy with no lectures yet (new device, just set up): the backup wins outright.
+  const newDevice = (await db.items.filter((i) => !i.deleted).count()) === 0;
   const merge = async (kind: SyncKind, rows: any[]) => {
     const fresh: any[] = [];
     for (const r of rows ?? []) {
       const key = kind === 'planHistory' ? r.date : r.id;
       const cur = await table(kind).get(key);
-      if (!cur || (r.updatedAt ?? 0) > (cur.updatedAt ?? 0)) fresh.push(r);
+      if (newDevice || !cur || (r.updatedAt ?? 0) > (cur.updatedAt ?? 0)) fresh.push(r);
     }
     changed += fresh.length;
-    await putRecords(kind, fresh);
+    groups.push([kind, fresh]);
   };
   await merge('tracks', data.tracks);
   await merge('topics', data.topics);
@@ -333,14 +349,21 @@ export async function importBackup(text: string) {
   await merge('pins', data.pins);
   await merge('settings', [data.settings]);
   await merge('planHistory', data.planHistory);
+  await putRecordsBatch(groups);
   return changed;
 }
 
 // ---------- Apna College import ----------
 export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) {
-  await putRecords('topics', plan.topics);
-  await putRecords('items', plan.items);
-  const ids = await addLogs(plan.logs);
-  await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now(), apnaDefaultsVersion: (await import('./engine/apna')).APNA_DEFAULTS_VERSION });
-  return ids;
+  const { APNA_DEFAULTS_VERSION } = await import('./engine/apna');
+  const logs = plan.logs.map(newLog);
+  const cur = (await db.settings.get('settings'))!;
+  const settings = { ...cur, apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now(), apnaDefaultsVersion: APNA_DEFAULTS_VERSION };
+  await putRecordsBatch([
+    ['topics', plan.topics],
+    ['items', plan.items],
+    ['logs', logs],
+    ['settings', [settings]],
+  ]);
+  return logs.map((l) => l.id);
 }

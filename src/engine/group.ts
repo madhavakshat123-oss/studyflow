@@ -9,7 +9,9 @@ import type { PlannedTask } from './types';
  */
 export function groupDayTasks(tasks: PlannedTask[], priorityOf: (trackId: string) => number, topicTitle: (topicId: string) => string): PlannedTask[] {
   const pinned = tasks.filter((t) => t.pinned);
-  const revisions = tasks.filter((t) => !t.pinned && t.type === 'revision');
+  const revisions = tasks.filter((t) => !t.pinned && t.type === 'revision' && t.stage !== 'D0');
+  // A same-day revision comes after the lecture that finishes its topic.
+  const sameDay = tasks.filter((t) => !t.pinned && t.type === 'revision' && t.stage === 'D0');
   const work = tasks
     .map((t, i) => ({ t, i }))
     .filter(({ t }) => !t.pinned && t.type !== 'revision')
@@ -45,7 +47,7 @@ export function groupDayTasks(tasks: PlannedTask[], priorityOf: (trackId: string
     });
     i = j;
   }
-  return out;
+  return [...out, ...sameDay];
 }
 
 /** Every underlying task key of a displayed row. */
