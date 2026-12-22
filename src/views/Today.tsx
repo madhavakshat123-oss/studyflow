@@ -12,9 +12,9 @@ import type { Route } from '../App';
 import { SyncBadge } from './SyncBadge';
 
 export function Today({ go }: { go: (r: Route) => void }) {
-  const { ds, d, plan, todayDate } = useApp();
+  const { ds, d, plan, days, todayDate } = useApp();
   const [reflect, setReflect] = useState<{ topic: Topic; prompt: string } | null>(null);
-  const day = plan.days[0];
+  const day = days[0];
   const target = plan.capacityToday;
   const done = plan.loggedToday;
   const pct = target ? Math.min(1, done / target) : done > 0 ? 1 : 0;

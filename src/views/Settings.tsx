@@ -317,7 +317,7 @@ function Widget() {
 }
 
 function Reminders() {
-  const { ds, plan } = useApp();
+  const { ds, days } = useApp();
   const s = ds.settings;
   return (
     <Section
@@ -334,7 +334,7 @@ function Reminders() {
       </div>
       <div className="setting-row">
         <span className="small muted">Next 7 days as calendar events with alerts</span>
-        <button className="btn sm" onClick={() => download('StudyFlow-next-7-days.ics', buildICS(plan.days.slice(0, 7), ds.tracks, s.studyStartTime), 'text/calendar')}>
+        <button className="btn sm" onClick={() => download('StudyFlow-next-7-days.ics', buildICS(days.slice(0, 7), ds.tracks, s.studyStartTime), 'text/calendar')}>
           <Icon name="calendar" size={15} /> Add to Calendar
         </button>
       </div>

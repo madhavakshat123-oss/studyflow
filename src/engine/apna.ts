@@ -118,6 +118,7 @@ export interface ImportPlan {
   perTrack: Record<string, TrackSummary>;
   noDuration: number;
   skippedUnits: number;
+  removedBySkip: number; // imported lectures hidden because their section is now set to Skip
 }
 
 export function planImport(
@@ -141,9 +142,11 @@ export function planImport(
   const perTrack: Record<string, TrackSummary> = {};
   const order = new Map<string, number>();
   const fullMapping: Record<string, string> = { ...mapping };
+  const completedByLog = new Set(ds.logs.filter((l) => !l.deleted && l.kind === 'item' && l.complete && l.itemId).map((l) => l.itemId!));
   let topicOrder = 0;
   let noDuration = 0;
   let skippedUnits = 0;
+  let removedBySkip = 0;
   const sum = (t: string) => (perTrack[t] ??= { newItems: 0, updatedItems: 0, newlyDone: 0, doneBefore: 0, minutesLogged: 0 });
 
   for (const course of snap.courses) {
@@ -151,18 +154,32 @@ export function planImport(
       const key = sectionKey(course.id, section.id);
       const trackId = fullMapping[key] ?? defaultTrackFor(course, section);
       fullMapping[key] = trackId;
+      const topicExt = `apna:${course.id}:${section.id}`;
       if (trackId === SKIP || !validTracks.has(trackId)) {
         skippedUnits += section.units.length;
+        // A section switched to Skip after it was imported leaves your plan too.
+        const prev = topicsByExt.get(topicExt);
+        if (prev && !prev.deleted) {
+          outTopics.push({ ...prev, deleted: true, importSkipped: true });
+          for (const it of ds.items) {
+            if (it.topicId === prev.id && !it.deleted) {
+              outItems.push({ ...it, deleted: true, importSkipped: true });
+              removedBySkip++;
+            }
+          }
+        }
         continue;
       }
       const studyUnits = section.units.filter((u) => unitKind(u.type));
       skippedUnits += section.units.length - studyUnits.length;
       if (!studyUnits.length) continue;
 
-      const topicExt = `apna:${course.id}:${section.id}`;
       let topic = topicsByExt.get(topicExt);
       topicOrder++;
-      if (topic?.deleted) {
+      if (topic?.deleted && topic.importSkipped) {
+        topic = { ...topic, deleted: false, importSkipped: false }; // section mapped back in
+        outTopics.push(topic);
+      } else if (topic?.deleted) {
         skippedUnits += studyUnits.length;
         continue; // you deleted this topic; leave it deleted
       }
@@ -182,8 +199,9 @@ export function planImport(
         let duration = u.durationSec > 0 ? Math.max(1, Math.round(u.durationSec / 60)) : kind === 'problem' ? problemMin : lectureMin;
         if (kind === 'lecture' && !(u.durationSec > 0)) noDuration++;
         const ext = `apna:${course.id}:${u.id}`;
-        const existing = itemsByExt.get(ext);
-        if (existing?.deleted) continue;
+        let existing = itemsByExt.get(ext);
+        if (existing?.deleted && existing.importSkipped) existing = { ...existing, deleted: false, importSkipped: false, updatedAt: -1 };
+        else if (existing?.deleted) continue;
         let item: Item;
         if (!existing) {
           item = { id: newId(), trackId, topicId: topic.id, kind, title: u.title || section.title, order: ord, durationMin: duration, extId: ext, updatedAt: 0 };
@@ -193,14 +211,15 @@ export function planImport(
           // Keep a duration you edited by hand unless Apna College reports a real length.
           if (!(u.durationSec > 0)) duration = existing.durationMin;
           item = existing;
-          if (existing.trackId !== trackId || existing.topicId !== topic.id || existing.title !== (u.title || section.title) || existing.order !== ord || existing.durationMin !== duration || existing.kind !== kind) {
-            item = { ...existing, trackId, topicId: topic.id, title: u.title || section.title, order: ord, durationMin: duration, kind };
+          if (existing.updatedAt === -1 || existing.trackId !== trackId || existing.topicId !== topic.id || existing.title !== (u.title || section.title) || existing.order !== ord || existing.durationMin !== duration || existing.kind !== kind) {
+            item = { ...existing, updatedAt: existing.updatedAt === -1 ? 0 : existing.updatedAt, trackId, topicId: topic.id, title: u.title || section.title, order: ord, durationMin: duration, kind };
             outItems.push(item);
             sum(trackId).updatedItems++;
           }
         }
 
-        const done = existing ? d.items.get(existing.id)?.done : false;
+        // Hidden (skipped) lectures aren't in the derived state, so also check the logs directly.
+        const done = existing ? d.items.get(existing.id)?.done || completedByLog.has(existing.id) : false;
         if (u.completed && !done) {
           let when = u.latestAt > 0 ? toISO(new Date(u.latestAt * 1000)) : todayDate;
           if (when > todayDate) when = todayDate;
@@ -227,7 +246,7 @@ export function planImport(
     });
   }
 
-  return { topics: outTopics, items: outItems, logs, mapping: fullMapping, since, perTrack, noDuration, skippedUnits };
+  return { topics: outTopics, items: outItems, logs, mapping: fullMapping, since, perTrack, noDuration, skippedUnits, removedBySkip };
 }
 
 /** The bookmark's code. It only runs when you click it on apnacollege.in. */

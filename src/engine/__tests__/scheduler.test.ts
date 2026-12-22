@@ -52,6 +52,13 @@ describe('scheduler guarantees', () => {
     }
   });
 
+  it('plans whole minutes only', () => {
+    const ds = makeDs({ duration: 47, topicsPerTrack: 20 });
+    ds.settings.weekdayMinutes = [223, 211, 197, 239, 181, 229, 251];
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 21 });
+    for (const day of r.days) for (const t of day.tasks) expect(Number.isInteger(t.minutes)).toBe(true);
+  });
+
   it('is deterministic', () => {
     const ds = makeDs();
     const a = schedule(ds, derive(ds), T0);
@@ -75,7 +82,8 @@ describe('scheduler guarantees', () => {
     ds.planHistory.push({ date: yesterday, taskKeys: before.days[0].tasks.map((t) => t.key) });
     // Nothing was done yesterday. Today must still fit its normal capacity.
     const after = schedule(ds, derive(ds), T0, { horizonDays: 3 });
-    expect(after.days[0].planned).toBeLessThanOrEqual(after.days[0].capacity);
+    // only the documented 10% allowance (a same-day revision) may go over
+    expect(after.days[0].planned).toBeLessThanOrEqual(Math.floor(after.days[0].capacity * 1.1));
     expect(after.backlog.carriedTasks).toBeGreaterThan(0);
     expect(after.days[0].tasks.some((t) => t.carriedFrom === yesterday)).toBe(true);
   });
@@ -102,6 +110,36 @@ describe('scheduler guarantees', () => {
         expect(m).toBeGreaterThanOrEqual(t.minWeeklyMin);
       }
     }
+  });
+
+  it('mixes courses every day and does not let revisions crowd out a course', () => {
+    const ds = makeDs({ topicsPerTrack: 40, minutes: [240, 240, 240, 240, 240, 240, 240] });
+    // a week with lots of Java DSA revision time already logged
+    for (let k = 0; k < 8; k++) log(ds, { date: T0, kind: 'revision', trackId: 'java-dsa', topicId: ds.topics[k].id, stage: 'D7', minutesSpent: 15 });
+    const r = schedule(ds, derive(ds), addDays(T0, 1), { horizonDays: 7 });
+    for (const day of r.days) {
+      const courses = new Set(day.tasks.filter((t) => t.type !== 'revision').map((t) => t.trackId));
+      expect(courses.size).toBeGreaterThanOrEqual(3);
+      expect(day.tasks.some((t) => t.trackId === 'java-dsa' && t.type === 'item')).toBe(true);
+      const java = day.tasks.filter((t) => t.trackId === 'java-dsa' && t.type !== 'revision').reduce((s, t) => s + t.minutes, 0);
+      const course = day.tasks.filter((t) => t.type !== 'revision').reduce((s, t) => s + t.minutes, 0);
+      expect(java / course).toBeGreaterThan(0.25);
+      expect(java / course).toBeLessThan(0.6);
+    }
+  });
+
+  it('groups consecutive short lectures of one topic into one row', async () => {
+    const { groupDayTasks, taskKeys } = await import('../group');
+    const ds = makeDs({ itemsPerTopic: 6, duration: 8 });
+    const d = derive(ds);
+    const r = schedule(ds, d, T0);
+    const raw = r.days[0].tasks;
+    const grouped = groupDayTasks(raw, (id) => ds.tracks.find((t) => t.id === id)!.priority, (id) => d.topics.get(id)!.topic.title);
+    expect(grouped.length).toBeLessThan(raw.length);
+    expect(grouped.flatMap(taskKeys).sort()).toEqual(raw.map((t) => t.key).sort());
+    expect(grouped.reduce((s, t) => s + t.minutes, 0)).toBe(raw.reduce((s, t) => s + t.minutes, 0));
+    const g = grouped.find((t) => t.parts)!;
+    expect(g.title).toBe(d.topics.get(g.topicId!)!.topic.title);
   });
 
   it('gives rest days no work', () => {

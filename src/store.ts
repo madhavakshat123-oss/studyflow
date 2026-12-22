@@ -289,9 +289,17 @@ export async function toggleRestDate(date: string) {
   await saveSettings({ restDates });
 }
 
+/** Clear carried-over history and moved tasks so the plan starts clean today. Progress is untouched. */
+export async function startFresh(todayDate: string) {
+  const history = (await db.planHistory.toArray()).filter((h) => !h.deleted && h.date <= todayDate);
+  await putRecords('planHistory', history.map((h) => ({ ...h, deleted: true })));
+  const pins = (await db.pins.toArray()).filter((p) => !p.deleted);
+  await putRecords('pins', pins.map((p) => ({ ...p, deleted: true })));
+}
+
 export async function recordPlanHistory(date: string, taskKeys: string[]) {
   const cur = await db.planHistory.get(date);
-  if (cur && !cur.deleted) return;
+  if (cur) return; // recorded (or cleared by "start fresh") for today
   await putRecords('planHistory', [{ date, taskKeys, updatedAt: 0 }]);
 }
 

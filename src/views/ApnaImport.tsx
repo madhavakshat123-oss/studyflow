@@ -137,8 +137,9 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
                 </div>
               );
             })}
-            {Object.keys(plan.perTrack).length === 0 && <div className="empty small">No changes.</div>}
+            {Object.keys(plan.perTrack).length === 0 && !plan.removedBySkip && <div className="empty small">No changes.</div>}
           </div>
+          {plan.removedBySkip > 0 && <p className="tiny" style={{ color: '#ffd60a' }}>{plan.removedBySkip} lecture{plan.removedBySkip > 1 ? 's' : ''} will leave your plan because their section is set to Skip. Set it back to a course to restore them with their progress.</p>}
           {plan.noDuration > 0 && <p className="tiny faint">{plan.noDuration} video{plan.noDuration > 1 ? 's have' : ' has'} no length on Apna College; 30 minutes is used. You can edit any lecture's minutes in Courses.</p>}
 
           <details style={{ marginTop: 12 }}>

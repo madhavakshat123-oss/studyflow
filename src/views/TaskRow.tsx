@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { addDays, fmtLong, fmtMinutes, relativeDay } from '../engine/dates';
 import { STAGE_LABEL } from '../engine/derive';
-import type { PlannedTask, Topic } from '../engine/types';
+import type { PlannedPart, PlannedTask, Topic } from '../engine/types';
+import { taskKeys } from '../engine/group';
 import { useApp } from '../state';
 import { logImplement, logItemProgress, logPractice, logReflection, logRevision, pinTask, undoLogs, unpinTask } from '../store';
 import { Icon, Rating, Sheet, Stepper, useToast } from '../ui/components';
@@ -12,7 +13,7 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
   const { ds, d, todayDate } = useApp();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const [sheet, setSheet] = useState<'partial' | 'practice' | 'move' | null>(null);
+  const [sheet, setSheet] = useState<'partial' | 'practice' | 'move' | 'finish' | null>(null);
   const [busy, setBusy] = useState(false);
   const track = ds.tracks.find((t) => t.id === task.trackId);
   const topic = task.topicId ? d.topics.get(task.topicId)?.topic : undefined;
@@ -20,11 +21,31 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
 
   const undoable = (text: string, ids: string[]) => toast(text, { label: 'Undo', run: () => void undoLogs(ids) });
 
+  /** Mark lectures finished (whole lectures, even if only part was planned today). */
+  async function finishParts(parts: PlannedPart[]) {
+    const ids: string[] = [];
+    let topicDone: Topic | undefined;
+    const ts = task.topicId ? d.topics.get(task.topicId) : undefined;
+    for (const p of parts) {
+      const st = d.items.get(p.itemId);
+      if (!st || st.done) continue;
+      const r = await logItemProgress(st.item, st.remaining, p.isPartial ? st.remaining : p.minutes);
+      ids.push(...r.ids);
+    }
+    if (ts && ts.itemsTotal - ts.itemsDone === parts.length) topicDone = ts.topic;
+    undoable(parts.length === 1 ? `Done: ${parts[0].title}` : `Done: ${parts.length} lectures of ${ts?.topic.title ?? 'this topic'}`, ids);
+    if (topicDone) onAfterDone(topicDone, `You finished ${topicDone.title}. How well do you understand it?`);
+  }
+
   async function complete() {
     if (busy) return;
     setBusy(true);
     try {
-      if (task.type === 'item' && task.itemId) {
+      if (task.parts) {
+        await finishParts(task.parts);
+      } else if (task.type === 'item' && task.itemId && task.isPartial) {
+        setSheet('finish');
+      } else if (task.type === 'item' && task.itemId) {
         const item = d.items.get(task.itemId)!.item;
         const ts = d.topics.get(item.topicId);
         const lastOfTopic = ts && ts.itemsTotal - ts.itemsDone === 1 && task.minutes >= d.items.get(item.id)!.remaining;
@@ -48,7 +69,7 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
   }
 
   const onDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData('text/studyflow-task', task.key);
+    e.dataTransfer.setData('text/studyflow-task', task.parts ? JSON.stringify(taskKeys(task)) : task.key);
     e.dataTransfer.effectAllowed = 'move';
   };
 
@@ -97,6 +118,15 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
           <div>
             <b style={{ color: 'var(--text)' }}>Why {isToday ? 'today' : relativeDay(task.date, todayDate).toLowerCase()}:</b> {task.reason}
           </div>
+          {task.parts && (
+            <ol className="small" style={{ margin: '8px 0 0', paddingLeft: 18, color: 'var(--text)' }}>
+              {task.parts.map((p) => (
+                <li key={p.key}>
+                  {p.title} <span className="faint">· {fmtMinutes(p.minutes)}{p.isPartial ? ` of ${fmtMinutes(p.partOfRemaining)}` : ''}</span>
+                </li>
+              ))}
+            </ol>
+          )}
           <div className="task-actions">
             {isToday && task.type !== 'practice' && (
               <button className="btn sm" onClick={() => setSheet('partial')}>
@@ -119,7 +149,9 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
           </div>
         </div>
       )}
-      {sheet === 'partial' && <PartialSheet task={task} onClose={() => setSheet(null)} onAfterDone={onAfterDone} />}
+      {sheet === 'partial' && !task.parts && <PartialSheet task={task} onClose={() => setSheet(null)} onAfterDone={onAfterDone} />}
+      {sheet === 'partial' && task.parts && <PartsSheet task={task} onClose={() => setSheet(null)} onFinish={finishParts} />}
+      {sheet === 'finish' && <FinishSheet task={task} onClose={() => setSheet(null)} onFinishWhole={() => finishParts([{ key: task.key, itemId: task.itemId!, title: task.title, minutes: task.minutes, isPartial: true, partOfRemaining: task.partOfRemaining }])} />}
       {sheet === 'practice' && topic && <PracticeSheet topic={topic} minutes={task.minutes} onClose={() => setSheet(null)} />}
       {sheet === 'move' && <MoveSheet task={task} onClose={() => setSheet(null)} />}
     </>
@@ -231,7 +263,7 @@ function MoveSheet({ task, onClose }: { task: PlannedTask; onClose: () => void }
               style={{ width: '100%', border: 0, background: 'none', textAlign: 'left' }}
               disabled={date === task.date}
               onClick={async () => {
-                await pinTask(task.key, date);
+                for (const k of taskKeys(task)) await pinTask(k, date);
                 toast(`Moved to ${fmtLong(date)}`);
                 onClose();
               }}
@@ -285,6 +317,87 @@ export function ReflectionSheet({ topic, prompt, onClose }: { topic: Topic; prom
           Save
         </button>
       </div>
+    </Sheet>
+  );
+}
+
+function FinishSheet({ task, onClose, onFinishWhole }: { task: PlannedTask; onClose: () => void; onFinishWhole: () => Promise<void> }) {
+  const { d } = useApp();
+  const toast = useToast();
+  const st = task.itemId ? d.items.get(task.itemId) : undefined;
+  if (!st) return null;
+  return (
+    <Sheet title="Did you finish it?" onClose={onClose}>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        {task.title}: today's plan had {fmtMinutes(task.minutes)} of the {fmtMinutes(st.remaining)} left.
+      </p>
+      <div style={{ display: 'grid', gap: 8 }}>
+        <button
+          className="btn primary block"
+          onClick={async () => {
+            await onFinishWhole();
+            onClose();
+          }}
+        >
+          I finished the whole lecture
+        </button>
+        <button
+          className="btn block"
+          onClick={async () => {
+            const { ids } = await logItemProgress(st.item, task.minutes, task.minutes);
+            toast(`Saved ${fmtMinutes(task.minutes)}; ${fmtMinutes(st.remaining - task.minutes)} left for another day`, { label: 'Undo', run: () => void undoLogs(ids) });
+            onClose();
+          }}
+        >
+          Only today's part ({fmtMinutes(task.minutes)})
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+function PartsSheet({ task, onClose, onFinish }: { task: PlannedTask; onClose: () => void; onFinish: (parts: PlannedPart[]) => Promise<void> }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const parts = task.parts ?? [];
+  return (
+    <Sheet title="Which ones did you finish?" onClose={onClose}>
+      <div className="card flush" style={{ background: 'var(--card-2)' }}>
+        {parts.map((p) => {
+          const on = picked.has(p.key);
+          return (
+            <button
+              key={p.key}
+              className="row"
+              style={{ width: '100%', border: 0, background: 'none', textAlign: 'left' }}
+              onClick={() => {
+                const next = new Set(picked);
+                if (on) next.delete(p.key);
+                else next.add(p.key);
+                setPicked(next);
+              }}
+            >
+              <span className={`check ${on ? 'on' : ''}`} aria-hidden>
+                <Icon name="check" size={14} stroke={2.6} />
+              </span>
+              <div className="row-main">
+                <div className="row-title" style={{ fontWeight: 500 }}>{p.title}</div>
+              </div>
+              <span className="faint small num">{fmtMinutes(p.minutes)}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="spacer" />
+      <button
+        className="btn primary block"
+        disabled={!picked.size}
+        onClick={async () => {
+          await onFinish(parts.filter((p) => picked.has(p.key)));
+          onClose();
+        }}
+      >
+        Mark {picked.size || ''} as done
+      </button>
     </Sheet>
   );
 }
