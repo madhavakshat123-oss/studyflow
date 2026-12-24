@@ -182,4 +182,23 @@ describe('GSoC goal', () => {
     expect(up.settings.weekdayMinutes).toBeUndefined();
     expect(planGsocGoal({ ...ds, settings: { ...ds.settings, ...up.settings } }, T0)).toBeNull();
   });
+  it('updates the live version 2 plan: adds the new tasks, keeps ticks and hours, no duplicate logs', () => {
+    const base = courseDs();
+    const v2 = withGsoc(base);
+    // Pretend the plan on the device is version 2 with some work logged.
+    const t13 = v2.items.find((i) => i.id === 'gsoc-t13')!;
+    const live: Dataset = {
+      ...v2,
+      logs: [...v2.logs, { id: 'w13', createdAt: 2, updatedAt: 2, date: '2027-01-12', kind: 'item', trackId: GSOC_TRACK_ID, itemId: 'gsoc-t13', topicId: t13.topicId, progressMin: 30, minutesSpent: 30 }],
+      settings: { ...v2.settings, gsocVersion: 2 },
+    };
+    const up = planGsocGoal(live, T0)!;
+    expect(up.fromVersion).toBe(2);
+    for (const id of ['gsoc-t47', 'gsoc-t48', 'gsoc-t49', 'gsoc-t51']) expect(up.items.some((i) => i.id === id)).toBe(true);
+    expect(up.logs).toHaveLength(0); // the 24 Dec ticks are already there
+    expect(up.retired).toHaveLength(0);
+    expect(up.settings.weekdayMinutes).toBeUndefined();
+    const after = withGsoc(live);
+    expect(derive(after).items.get('gsoc-t13')!.remaining).toBe(30);
+  });
 });

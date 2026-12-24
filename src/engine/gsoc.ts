@@ -15,12 +15,14 @@ import type { Dataset, ISODate, Item, Log, Settings, Topic, Track } from './type
  * prepare, exploring an org like its live demo, "first floor" (Dec-Jan: steady small
  * contributions) and "the apartment" (Feb-Mar: a significant contribution and the
  * proposal). Its must-watch parts come right before the step each one explains.
+ * Version 3 follows the session's "small fixes across different orgs": OpenMRS joins as
+ * a light second org (one small fix by 17 Feb), so 18 Feb has a fallback with history.
  *
  * Ids are fixed so two devices that both add the goal write the same records.
  * Ids kept from version 1 keep the progress you logged on them.
  */
 
-export const GSOC_VERSION = 2;
+export const GSOC_VERSION = 3;
 export const GSOC_TRACK_ID = 'gsoc';
 export const GSOC_COLOR = '#e24d8b';
 export const GSOC_ORG = 'JabRef';
@@ -88,23 +90,26 @@ export const GSOC_MILESTONES: MilestoneDef[] = [
   },
   {
     id: 'gsoc-m4',
-    title: 'First floor: get to know the JabRef community',
+    title: 'First floor: join the JabRef and OpenMRS communities',
     due: '2027-01-24',
     tasks: [
-      ['gsoc-t10', 'Join JabRef’s forum and chat; introduce yourself as a new contributor', 30],
-      ['gsoc-t09', 'Read JabRef’s GSoC page and its past GSoC projects', 45],
+      ['gsoc-t10', 'JabRef: read its forum for a few days, then introduce yourself with 2 real questions', 30],
+      ['gsoc-t09', 'Read JabRef’s GSoC page, its past GSoC projects and who mentored them', 45],
       ['gsoc-t16', 'Read 3 recently merged JabRef PRs and their review comments', 60],
-      ['gsoc-t13', 'Pick a good first issue, ask to work on it, reproduce it', 60],
+      ['gsoc-t13', 'Pick a good first issue, comment “Can I work on this?”, then reproduce it', 60],
       ['gsoc-t44', 'Understand the code around your issue (Claude explains, you take notes)', 90],
+      ['gsoc-t47', 'Second org: join OpenMRS’s forum; read its GSoC page, past projects and AI rules', 45],
     ],
   },
   {
     id: 'gsoc-m5',
-    title: 'First floor: your first JabRef pull requests',
+    title: 'First floor: small fixes in JabRef and OpenMRS',
     due: '2027-02-17',
     tasks: [
       ['gsoc-t14', 'Fix your first issue yourself and open a pull request', 150],
       ['gsoc-t15', 'Act on review comments until it is merged', 60],
+      ['gsoc-t48', 'OpenMRS: install JDK 21 and Maven, then get it running on your Mac', 120],
+      ['gsoc-t49', 'OpenMRS: pick a beginner ticket, ask to take it, fix it, open a pull request', 180],
       ['gsoc-t04', 'Sync your fork with upstream; update your branch when main moves', 30],
       ['gsoc-t18', 'Second contribution: a small fix, docs or tests', 120],
       ['gsoc-t17', 'Community check-in: answer a question or help a newcomer', 30],
@@ -121,8 +126,8 @@ export const GSOC_MILESTONES: MilestoneDef[] = [
     start: '2027-02-18',
     due: '2027-02-24',
     tasks: [
-      ['gsoc-t23', 'Check JabRef is on the accepted list (18 Feb); if not, switch to OpenMRS or Jenkins', 45],
-      ['gsoc-t24', 'Choose one JabRef idea and ask its mentors your questions in public', 60],
+      ['gsoc-t23', 'Check the accepted list (18 Feb): JabRef first, else OpenMRS; decide on a second proposal', 45],
+      ['gsoc-t24', 'Choose one project idea and ask its mentors your questions in public', 60],
     ],
   },
   {
@@ -131,12 +136,13 @@ export const GSOC_MILESTONES: MilestoneDef[] = [
     due: GSOC_READY_BY,
     tasks: [
       ['gsoc-t25', 'Significant issue linked to your idea: build it, open a PR', 300],
-      ['gsoc-t26', 'Proposal draft: about you, why JabRef, your merged PRs', 120],
+      ['gsoc-t51', 'Join a discussion: suggest an idea on an issue or the forum (silence is normal)', 45],
+      ['gsoc-t26', 'Proposal draft: about you, why this org, links to your merged PRs', 120],
       ['gsoc-t27', 'Proposal draft: project details, approach and mock-ups', 180],
       ['gsoc-t28', 'Proposal draft: week-by-week timeline and time commitment', 90],
       ['gsoc-t29', 'Share the draft with JabRef mentors and ask for feedback', 45],
       ['gsoc-t30', 'Revise the proposal using the feedback', 90],
-      ['gsoc-t31', 'Keep contributing while your proposal is reviewed', 150],
+      ['gsoc-t31', 'Keep contributing while your proposal is reviewed', 105],
       ['gsoc-t32', 'Final proof-read; export the proposal as a PDF', 45],
     ],
   },
@@ -152,7 +158,7 @@ export const GSOC_MILESTONES: MilestoneDef[] = [
     title: 'April exams: light touch until results',
     start: '2027-03-21',
     due: '2027-04-28',
-    tasks: [['gsoc-t34', 'Reply to mentors and keep small contributions going until results on 29 Apr', 120]],
+    tasks: [['gsoc-t34', 'Keep contributing and stay in touch with mentors until results on 29 Apr (lighter in exams)', 120]],
   },
 ];
 

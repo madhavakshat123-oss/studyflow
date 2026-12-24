@@ -75,17 +75,17 @@ The widget reads a read-only summary with a random token. To revoke the token, t
 
 ## GSoC 2027 sub-goal
 
-Your SigmaX courses stay the main goal. GSoC 2027 sits beside them as a goal of 43 tasks in 9 milestones: Java first, with JabRef as the organisation (OpenMRS or Jenkins if JabRef isn't accepted on 18 Feb). The milestones follow the SigmaX GSoC mentorship session, and each of its must-watch parts sits right before the step it explains.
+Your SigmaX courses stay the main goal. GSoC 2027 sits beside them as a goal of 47 tasks in 9 milestones: Java first, with JabRef as the main organisation and OpenMRS as a light second one (one small fix by 17 Feb, as the session's "small fixes across different orgs" advises), so 18 Feb has a fallback with history. The milestones follow the SigmaX GSoC mentorship session, and each of its must-watch parts sits right before the step it explains.
 
 | Milestone | Window | From the SigmaX session |
 | --- | --- | --- |
 | How to prepare: Mac set up, Git practised, org chosen | – 31 Dec | How to prepare + The PLAN (32:00–52:50, 2:09–2:14, 2:30–2:39) |
 | How to prepare: Gradle and JUnit with your SigmaX DSA code | – 31 Dec | "Be strong in one language" |
 | Explore your org like the session demo: JabRef on your Mac | – 10 Jan | Live demo of exploring an org (1:00:00–1:25:50) |
-| First floor: get to know the JabRef community | – 24 Jan | "First floor" (Dec–Jan): join the community |
-| First floor: your first JabRef pull requests | – 17 Feb | Steady small fixes, then a mid-level issue; a selected proposal (1:50–2:07) |
+| First floor: join the JabRef and OpenMRS communities | – 24 Jan | "First floor" (Dec–Jan): explore orgs, join communities, ask "Can I work on this?" |
+| First floor: small fixes in JabRef and OpenMRS | – 17 Feb | Small fixes across orgs, then a mid-level issue; a selected proposal (1:50–2:07) |
 | Orgs announced 18 Feb: pick your 2027 project | 18 – 24 Feb | Keep contributing until orgs are announced |
-| The apartment: a significant pull request and your proposal | – 14 Mar | "The apartment" (Feb–Mar) |
+| The apartment: a significant pull request and your proposal | – 14 Mar | "The apartment" (Feb–Mar): significant issue, discussions, proposal reviewed by mentors |
 | Apply early in the window | 15 – 20 Mar (applications close 30 Mar, 11:30 pm IST) | |
 | April exams: light touch until results | 21 Mar – 28 Apr (results 29 Apr) | |
 

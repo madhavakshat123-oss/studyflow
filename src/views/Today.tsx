@@ -252,7 +252,7 @@ function GsocNotice() {
     <div className="card" style={{ marginBottom: 12, borderLeft: `4px solid ${track.color}` }}>
       <h3 style={{ marginTop: 0 }}>GSoC 2027: your {GSOC_ORG} plan</h3>
       <p className="small muted" style={{ marginTop: 4 }}>
-        {tasks} tasks in {milestones} milestones, in the order of the SigmaX GSoC session (each must-watch part sits right before the step it explains): Gradle and JUnit with your SigmaX DSA code this week, {GSOC_ORG} running on your Mac by {fmtShort('2027-01-10')}, first pull requests by {fmtShort('2027-02-17')}, proposal ready by {fmtShort(GSOC_READY_BY)} (applications open {fmtShort(GSOC_APPLY_OPENS)}).
+        {tasks} tasks in {milestones} milestones, in the order of the SigmaX GSoC session (each must-watch part sits right before the step it explains): Gradle and JUnit with your SigmaX DSA code this week, {GSOC_ORG} running on your Mac by {fmtShort('2027-01-10')}, first pull requests (plus one small fix in OpenMRS as a safety net) by {fmtShort('2027-02-17')}, proposal ready by {fmtShort(GSOC_READY_BY)} (applications open {fmtShort(GSOC_APPLY_OPENS)}).
         {done > 0 ? ` ${done} task${done === 1 ? '' : 's'} already done are ticked.` : ''} SigmaX stays first: your courses and progress are unchanged.
       </p>
       {prev && (
