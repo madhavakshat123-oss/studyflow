@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { addDays } from '../dates';
+import { derive } from '../derive';
+import { defaultSettings, defaultTracks } from '../defaults';
+import { schedule } from '../scheduler';
+import { GSOC_MILESTONES, GSOC_READY_BY, GSOC_TRACK_ID, GSOC_VERSION, planGsocGoal } from '../gsoc';
+import { planImport, type ApnaSnapshot } from '../apna';
+import type { Dataset, Item, Log, Topic } from '../types';
+
+// Test fixture only: synthetic courses, not real SigmaX data.
+const T0 = '2026-12-24';
+let seq = 0;
+const id = () => `x${++seq}`;
+
+function courseDs(lectures = 200): Dataset {
+  const tracks = defaultTracks(1);
+  const topics: Topic[] = [];
+  const items: Item[] = [];
+  for (const t of tracks) {
+    let order = 0;
+    for (let k = 0; k < Math.ceil(lectures / 10); k++) {
+      const tp: Topic = { id: id(), trackId: t.id, module: 'M', title: `${t.short} T${k}`, order: topics.length, problemsTarget: 0, updatedAt: 1 };
+      topics.push(tp);
+      for (let j = 0; j < 10; j++) items.push({ id: id(), trackId: t.id, topicId: tp.id, kind: 'lecture', title: `${tp.title} L${j}`, order: ++order, durationMin: 20, updatedAt: 1 });
+    }
+  }
+  const settings = { ...defaultSettings(1), onboarded: true, weekdayMinutes: [300, 240, 240, 240, 240, 240, 300] };
+  return { tracks, topics, items, logs: [], commitments: [], pins: [], settings, planHistory: [] };
+}
+
+function withGsoc(ds: Dataset): Dataset {
+  const up = planGsocGoal(ds, T0)!;
+  return {
+    ...ds,
+    tracks: [...ds.tracks, up.track],
+    topics: [...ds.topics, ...up.topics],
+    items: [...ds.items.filter((i) => !up.items.some((u) => u.id === i.id)), ...up.items],
+    settings: { ...ds.settings, ...up.settings },
+  };
+}
+
+describe('GSoC goal', () => {
+  it('is added beside the courses without touching them, once', () => {
+    const ds = courseDs();
+    ds.logs.push({ id: 'l1', createdAt: 1, updatedAt: 1, date: '2026-12-20', kind: 'item', trackId: 'java-dsa', itemId: ds.items[0].id, topicId: ds.items[0].topicId, complete: true, minutesSpent: 20 });
+    const up = planGsocGoal(ds, T0)!;
+    expect(up.track).toMatchObject({ id: GSOC_TRACK_ID, goal: true, weight: 0, active: true });
+    expect(up.topics.map((t) => t.dueDate)).toEqual(GSOC_MILESTONES.map((m) => m.due));
+    expect(up.items.every((i) => i.trackId === GSOC_TRACK_ID && i.kind === 'task')).toBe(true);
+    // No course item is changed; only settings gain the extra time.
+    expect(up.items.some((i) => ds.items.some((c) => c.id === i.id))).toBe(false);
+    expect(up.addedPerDay).toBe(45);
+    expect(up.settings.weekdayMinutes).toEqual([345, 285, 285, 285, 285, 285, 345]);
+    expect(up.settings.gsocPrevWeekdayMinutes).toEqual([300, 240, 240, 240, 240, 240, 300]);
+    const after = withGsoc(ds);
+    expect(after.logs).toHaveLength(1);
+    expect(planGsocGoal(after, T0)).toBeNull();
+    expect(after.settings.gsocVersion).toBe(GSOC_VERSION);
+  });
+
+  it('moves the SigmaX GSoC recording into the goal and keeps its progress', () => {
+    const ds = courseDs();
+    const rec: Item = { id: 'rec', trackId: 'java-dsa', topicId: ds.topics[0].id, kind: 'lecture', title: 'GSoC Mentorship Session (Recording)', order: 999, durationMin: 171, extId: 'apna:sigmax:u1', updatedAt: 1 };
+    ds.items.push(rec);
+    ds.logs.push({ id: 'p', createdAt: 1, updatedAt: 1, date: T0, kind: 'item', trackId: 'java-dsa', itemId: 'rec', topicId: rec.topicId, progressMin: 30, minutesSpent: 30 });
+    const up = planGsocGoal(ds, T0)!;
+    expect(up.movedSession).toBe(true);
+    const moved = up.items.find((i) => i.id === 'rec')!;
+    expect(moved).toMatchObject({ trackId: GSOC_TRACK_ID, topicId: 'gsoc-m1', durationMin: 80, extId: 'apna:sigmax:u1' });
+    expect(up.items.some((i) => i.id === 'gsoc-watch')).toBe(false);
+    const d = derive(withGsoc(ds));
+    expect(d.items.get('rec')!.remaining).toBe(50);
+  });
+
+  it('meets every milestone and keeps the course pace with the extra time', () => {
+    const base = courseDs();
+    const ds = withGsoc(base);
+    const plan = schedule(ds, derive(ds), T0, { horizonDays: 150 });
+    for (const m of GSOC_MILESTONES) expect(plan.milestones.get(m.id)! <= m.due).toBe(true);
+    // Nothing needed for the application is left after the day before the form opens.
+    const prep = GSOC_MILESTONES.filter((m) => m.due <= GSOC_READY_BY).map((m) => m.id);
+    for (const m of prep) expect(plan.milestones.get(m)! <= GSOC_READY_BY).toBe(true);
+    // Courses finish no later than before (the added time covers the goal).
+    const before = schedule(base, derive(base), T0, { horizonDays: 150 });
+    for (const t of base.tracks) expect(plan.eta.get(t.id)! <= addDays(before.eta.get(t.id)!, 2)).toBe(true);
+    // No day over capacity plus tolerance.
+    for (const day of plan.days) expect(day.planned).toBeLessThanOrEqual(Math.floor(day.capacity * 1.1));
+  });
+
+  it('never plans a milestone before its start date and makes no revisions or ratings for goal tasks', () => {
+    const ds = withGsoc(courseDs());
+    const plan = schedule(ds, derive(ds), T0, { horizonDays: 120 });
+    const startOf = new Map(GSOC_MILESTONES.map((m) => [m.id, m.start]));
+    for (const day of plan.days) {
+      for (const t of day.tasks) {
+        if (t.trackId !== GSOC_TRACK_ID) continue;
+        expect(t.type).toBe('item');
+        const start = startOf.get(t.topicId!);
+        if (start) expect(day.date >= start).toBe(true);
+      }
+    }
+    // Finish milestone 1: no revision appears for it.
+    const m1 = ds.items.filter((i) => i.topicId === 'gsoc-m1');
+    for (const it of m1) ds.logs.push({ id: id(), createdAt: ++seq, updatedAt: seq, date: T0, kind: 'item', trackId: GSOC_TRACK_ID, itemId: it.id, topicId: it.topicId, complete: true, minutesSpent: it.durationMin } as Log);
+    const d = derive(ds);
+    expect(d.topics.get('gsoc-m1')!.watched).toBe(true);
+    expect(d.topics.get('gsoc-m1')!.next).toBeUndefined();
+    const p2 = schedule(ds, d, T0, { horizonDays: 40 });
+    expect(p2.days.flatMap((x) => x.tasks).some((t) => t.type === 'revision' && t.topicId === 'gsoc-m1')).toBe(false);
+  });
+
+  it('catches up a late milestone with at most half of a day', () => {
+    const ds = withGsoc(courseDs());
+    const late = '2027-01-15'; // milestone 1 was due 10 Jan and nothing is done
+    const plan = schedule(ds, derive(ds), late, { horizonDays: 5 });
+    for (const day of plan.days) {
+      const g = day.tasks.filter((t) => t.trackId === GSOC_TRACK_ID).reduce((s, t) => s + t.minutes, 0);
+      expect(g).toBeLessThanOrEqual(Math.floor(day.capacity * 0.5) + ds.settings.minChunkMin);
+      expect(day.tasks.some((t) => t.trackId !== GSOC_TRACK_ID)).toBe(true);
+    }
+    expect(plan.days[0].tasks.find((t) => t.trackId === GSOC_TRACK_ID)!.reason).toMatch(/was due/);
+  });
+
+  it('Apna import keeps the recording in the goal and only brings its completion', () => {
+    const ds = withGsoc(courseDs());
+    const snap: ApnaSnapshot = {
+      at: Date.parse('2026-12-24T10:00:00Z'),
+      courses: [{ id: 'sigmax', title: 'SigmaX', sections: [{ id: 'live', title: 'Live Sessions', units: [{ id: 'u9', title: 'GSoC Mentorship Session (Recording)', type: 'ivideo', durationSec: 10269, completed: true, activeSec: 9000, latestAt: Date.parse('2026-12-24T09:00:00Z') / 1000 }] }] }],
+    };
+    ds.settings.apnaSince = '2026-12-17';
+    const r = planImport(ds, derive(ds), snap, { 'sigmax:live': 'java-dsa' }, T0, id);
+    const adopted = r.items.find((i) => i.id === 'gsoc-watch')!;
+    expect(adopted).toMatchObject({ trackId: GSOC_TRACK_ID, extId: 'apna:sigmax:u9', durationMin: 80 });
+    expect(r.items.some((i) => i.trackId === 'java-dsa' && /gsoc/i.test(i.title))).toBe(false);
+    expect(r.logs).toHaveLength(1);
+    expect(r.logs[0]).toMatchObject({ itemId: 'gsoc-watch', trackId: GSOC_TRACK_ID, complete: true });
+    // A second import with the item already in the goal changes nothing.
+    ds.items = ds.items.map((i) => (i.id === 'gsoc-watch' ? adopted : i));
+    const again = planImport(ds, derive(ds), { ...snap, courses: [{ ...snap.courses[0], sections: [{ ...snap.courses[0].sections[0], units: [{ ...snap.courses[0].sections[0].units[0], completed: false, activeSec: 0 }] }] }] }, { 'sigmax:live': 'java-dsa' }, T0, id);
+    expect(again.items).toHaveLength(0);
+    expect(again.logs).toHaveLength(0);
+  });
+});

@@ -115,7 +115,8 @@ export function QuickLog({ onClose }: { onClose: () => void }) {
         {d.activeTracks.map((t) => {
           const pending = pendingByTrack.get(t.id) ?? [];
           const n = counts[t.id] ?? 0;
-          const unit = pending[0] && d.items.get(pending[0].id)?.item.kind === 'problem' ? 'problems' : 'lectures';
+          const k0 = pending[0] && d.items.get(pending[0].id)?.item.kind;
+          const unit = k0 === 'problem' ? 'problems' : k0 === 'task' ? 'tasks' : 'lectures';
           return (
             <div key={t.id} className="row" style={{ flexWrap: 'wrap' }}>
               <span className="track-bar" style={{ background: t.color, minHeight: 38 }} />

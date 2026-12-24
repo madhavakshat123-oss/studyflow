@@ -66,7 +66,7 @@ export function Courses() {
               </div>
               <Bar value={st?.pct ?? 0} color={t.color} />
               <div className="tiny muted" style={{ marginTop: 8 }}>
-                {!t.active ? 'Paused' : st?.itemsTotal ? (eta ? `Est. finish ${fmtShort(eta)}` : plan.etaReason.get(t.id)) : 'No lectures yet: tap to add'} · {t.weight}% of course time
+                {!t.active ? 'Paused' : st?.itemsTotal ? (eta ? `Est. finish ${fmtShort(eta)}` : plan.etaReason.get(t.id)) : 'No lectures yet: tap to add'} · {t.goal && t.weight <= 0 ? 'paced by its milestones' : `${t.weight}% of course time`}
               </div>
             </button>
           );
@@ -169,6 +169,10 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
     else modules.push({ name: tp.module, topics: [tp] });
   }
   const eta = plan.eta.get(track.id);
+  const lateCount = topics.filter((tp) => {
+    const f = plan.milestones.get(tp.id);
+    return tp.dueDate && f && f > tp.dueDate;
+  }).length;
   return (
     <div className="page">
       <button className="btn ghost sm" onClick={onBack} style={{ marginLeft: -8 }}>
@@ -177,12 +181,12 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
       <div className="page-head" style={{ marginTop: 4 }}>
         <div>
           <div className="eyebrow" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="dot" style={{ background: track.color }} /> {track.weight}% of course time
+            <span className="dot" style={{ background: track.color }} /> {track.goal && track.weight <= 0 ? 'Paced by its milestone dates' : `${track.weight}% of course time`}
           </div>
           <h1>{track.name}</h1>
         </div>
         <button className="btn primary sm" onClick={() => setAdding(true)}>
-          <Icon name="plus" size={15} /> Add topic
+          <Icon name="plus" size={15} /> {track.goal ? 'Add tasks' : 'Add topic'}
         </button>
       </div>
       <div className="grid grid-4">
@@ -190,7 +194,7 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
           <div className="stat-label">Progress</div>
           <div className="stat-value num">{Math.round(st.pct)}%</div>
           <div className="stat-sub">
-            {st.itemsDone}/{st.itemsTotal} items
+            {st.itemsDone}/{st.itemsTotal} {track.goal ? 'tasks' : 'items'}
           </div>
         </div>
         <div className="card stat">
@@ -203,18 +207,35 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
           <div className="stat-value">{eta ? fmtShort(eta) : '—'}</div>
           <div className="stat-sub">{eta ? 'At current hours' : plan.etaReason.get(track.id)}</div>
         </div>
-        <div className="card stat">
-          <div className="stat-label">Mastered</div>
-          <div className="stat-value num">
-            {st.topicsMastered}/{st.topicsTotal}
+        {track.goal ? (
+          <div className="card stat">
+            <div className="stat-label">Milestones</div>
+            <div className="stat-value num">
+              {st.topicsMastered}/{st.topicsTotal}
+            </div>
+            <div className="stat-sub">{lateCount ? `${lateCount} planned late` : 'all on time'}</div>
           </div>
-          <div className="stat-sub">topics</div>
-        </div>
+        ) : (
+          <div className="card stat">
+            <div className="stat-label">Mastered</div>
+            <div className="stat-value num">
+              {st.topicsMastered}/{st.topicsTotal}
+            </div>
+            <div className="stat-sub">topics</div>
+          </div>
+        )}
       </div>
+      {track.goal ? (
+        <div className="card" style={{ marginTop: 12 }}>
+          <p className="small muted" style={{ margin: 0 }}>
+            Each milestone below has a due date (some also a start date). StudyFlow gives {track.short} the minutes a day that finish every milestone on time, up to half a day, and your courses share the rest. Change a date and the plan follows. Ticking a task asks for no rating and creates no revisions.
+          </p>
+        </div>
+      ) : (
       <div className="card" style={{ marginTop: 12 }}>
         <div className="form-grid">
           <label className="field">
-            <span>Target date (optional)</span>
+            <span>Target date (optional: StudyFlow then paces this course to finish by it)</span>
             <input className="input" type="date" value={track.targetDate ?? ''} onChange={(e) => void saveTrack(track.id, { targetDate: e.target.value || null })} />
           </label>
           <label className="field">
@@ -237,6 +258,7 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
           </p>
         )}
       </div>
+      )}
 
       {!topics.length && (
         <div className="card empty" style={{ marginTop: 12 }}>
@@ -263,6 +285,99 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
 }
 
 function TopicBlock({ ts, track }: { ts: TopicState; track: Track }) {
+  if (track.goal) return <MilestoneBlock ts={ts} track={track} />;
+  return <CourseTopicBlock ts={ts} track={track} />;
+}
+
+function MilestoneBlock({ ts, track }: { ts: TopicState; track: Track }) {
+  const { d, plan, todayDate } = useApp();
+  const toast = useToast();
+  const [open, setOpen] = useState(!ts.watched && (d.topicsByTrack.get(track.id) ?? []).find((tp) => !d.topics.get(tp.id)?.watched)?.id === ts.topic.id);
+  const items = (d.itemsByTrack.get(track.id) ?? []).filter((i) => i.topicId === ts.topic.id);
+  const tp = ts.topic;
+  const finish = plan.milestones.get(tp.id);
+  const late = tp.dueDate && finish ? Math.max(0, Math.round((Date.parse(finish) - Date.parse(tp.dueDate)) / 864e5)) : 0;
+  return (
+    <div>
+      <div className="row task" onClick={() => setOpen(!open)}>
+        <span className="faint" style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s', display: 'grid' }}>
+          <Icon name="chevron" size={16} />
+        </span>
+        <div className="row-main">
+          <div className="row-title">{tp.title}</div>
+          <div className="chips" style={{ marginTop: 5 }}>
+            <span className={`chip ${ts.watched ? 'good' : ''}`}>
+              {ts.itemsDone}/{ts.itemsTotal} done
+            </span>
+            {tp.startDate && tp.startDate > todayDate && <span className="chip">Starts {fmtShort(tp.startDate)}</span>}
+            {tp.dueDate && <span className={`chip ${ts.watched ? 'good' : late ? 'bad' : 'accent'}`}>Due {fmtShort(tp.dueDate)}</span>}
+            {!ts.watched && finish && <span className={`chip ${late ? 'bad' : 'good'}`}>{late ? `Planned ${fmtShort(finish)} · ${late}d late` : `On time · planned ${fmtShort(finish)}`}</span>}
+          </div>
+        </div>
+      </div>
+      {open && (
+        <div style={{ background: 'var(--card-2)' }}>
+          <div className="topic-items">
+            {items.map((it) => {
+              const is = d.items.get(it.id)!;
+              return (
+                <div className="row" key={it.id}>
+                  <button
+                    className={`check ${is.done ? 'on' : ''}`}
+                    aria-label={is.done ? 'Done' : `Mark ${it.title} done today`}
+                    disabled={is.done}
+                    onClick={async () => {
+                      const { ids } = await logItemProgress(it, is.remaining, is.remaining);
+                      toast(`Done: ${it.title}`, { label: 'Undo', run: () => void undoLogs(ids) });
+                    }}
+                  >
+                    <Icon name="check" size={14} stroke={2.6} />
+                  </button>
+                  <div className="row-main">
+                    <div className="row-title" style={{ fontWeight: 500 }}>{it.title}</div>
+                    <div className="row-sub">
+                      Task · {is.done ? `done ${is.completedOn ? fmtShort(is.completedOn) : ''}` : is.doneMin ? `${fmtMinutes(is.doneMin)} of ${fmtMinutes(it.durationMin)}` : fmtMinutes(it.durationMin)}
+                    </div>
+                  </div>
+                  <div className="row-actions">
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={600}
+                      aria-label="Minutes"
+                      style={{ width: 64, minHeight: 30, padding: '4px 8px' }}
+                      defaultValue={it.durationMin}
+                      onBlur={(e) => {
+                        const v = Math.round(Number(e.target.value));
+                        if (v > 0 && v <= 600 && v !== it.durationMin) void updateItem(it.id, { durationMin: v });
+                      }}
+                    />
+                    <button className="icon-btn" aria-label="Delete task" onClick={() => confirm(`Delete "${it.title}"?`) && void deleteItem(it.id)}>
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="form-grid" style={{ padding: '12px 16px 16px' }}>
+            <label className="field">
+              <span>Not before (optional)</span>
+              <input className="input" type="date" value={tp.startDate ?? ''} onChange={(e) => void updateTopic(tp.id, { startDate: e.target.value || null })} />
+            </label>
+            <label className="field">
+              <span>Due by</span>
+              <input className="input" type="date" value={tp.dueDate ?? ''} onChange={(e) => void updateTopic(tp.id, { dueDate: e.target.value || null })} />
+            </label>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CourseTopicBlock({ ts, track }: { ts: TopicState; track: Track }) {
   const { d } = useApp();
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -396,7 +511,7 @@ function AddTopicSheet({ track, onClose }: { track: Track; onClose: () => void }
   const [title, setTitle] = useState('');
   const [count, setCount] = useState(1);
   const [duration, setDuration] = useState(30);
-  const [kind, setKind] = useState<ItemKind>(track.id === 'dsa-practice' ? 'problem' : 'lecture');
+  const [kind, setKind] = useState<ItemKind>(track.goal ? 'task' : track.id === 'dsa-practice' ? 'problem' : 'lecture');
   const [problemsTarget, setProblemsTarget] = useState(track.mastery.practice ? 3 : 0);
   const [titles, setTitles] = useState('');
   const lines = titles.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -418,6 +533,7 @@ function AddTopicSheet({ track, onClose }: { track: Track; onClose: () => void }
         <label className="field">
           <span>Type</span>
           <select className="input" value={kind} onChange={(e) => setKind(e.target.value as ItemKind)}>
+            {track.goal && <option value="task">Tasks</option>}
             <option value="lecture">Lectures</option>
             <option value="problem">Problems</option>
           </select>
@@ -448,11 +564,11 @@ function AddTopicSheet({ track, onClose }: { track: Track; onClose: () => void }
         disabled={!title.trim()}
         onClick={async () => {
           await addTopicWithItems({ trackId: track.id, module, title, count: n, duration, kind, problemsTarget, itemTitles: lines.length ? lines : undefined });
-          toast(`Added ${title} (${n} ${kind === 'problem' ? 'problems' : 'lectures'})`);
+          toast(`Added ${title} (${n} ${kind === 'problem' ? 'problems' : kind === 'task' ? 'tasks' : 'lectures'})`);
           onClose();
         }}
       >
-        Add {n} {kind === 'problem' ? 'problem' : 'lecture'}
+        Add {n} {kind === 'problem' ? 'problem' : kind === 'task' ? 'task' : 'lecture'}
         {n > 1 ? 's' : ''} · {fmtMinutes(n * duration)}
       </button>
     </Sheet>

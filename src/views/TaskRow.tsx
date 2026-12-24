@@ -30,8 +30,13 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
         const lastOfTopic = ts && ts.itemsTotal - ts.itemsDone === 1 && task.minutes >= d.items.get(item.id)!.remaining;
         const { ids } = await logItemProgress(item, task.minutes, task.minutes);
         undoable(task.isPartial ? `Logged ${fmtMinutes(task.minutes)} of ${item.title}` : `Done: ${item.title}`, ids);
-        // Rate every lecture: low ratings bring the topic's revisions sooner.
-        if (ts) onAfterDone(ts.topic, lastOfTopic ? `You finished ${ts.topic.title}. How well do you understand it?` : `How well did you understand "${item.title}"?`);
+        if (track?.goal) {
+          // Goal tasks (GSoC) aren't lectures: no understanding rating or revisions.
+          if (lastOfTopic && ts) toast(`Milestone done: ${ts.topic.title}`);
+        } else if (ts) {
+          // Rate every lecture: low ratings bring the topic's revisions sooner.
+          onAfterDone(ts.topic, lastOfTopic ? `You finished ${ts.topic.title}. How well do you understand it?` : `How well did you understand "${item.title}"?`);
+        }
       } else if (task.type === 'revision' && topic && task.stage) {
         const ids = await logRevision(topic, task.stage, task.minutes);
         undoable(`${STAGE_LABEL[task.stage]} revision logged`, ids);
@@ -128,7 +133,8 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
 }
 
 function PartialSheet({ task, onClose, onAfterDone }: { task: PlannedTask; onClose: () => void; onAfterDone: AfterDone }) {
-  const { d } = useApp();
+  const { d, ds } = useApp();
+  const goal = !!ds.tracks.find((t) => t.id === task.trackId)?.goal;
   const toast = useToast();
   const item = task.itemId ? d.items.get(task.itemId) : undefined;
   const max = item ? item.remaining : task.minutes;
@@ -151,12 +157,12 @@ function PartialSheet({ task, onClose, onAfterDone }: { task: PlannedTask; onClo
     onClose();
   };
   return (
-    <Sheet title={task.type === 'item' ? 'How much did you watch?' : 'Time spent'} onClose={onClose}>
+    <Sheet title={task.type === 'item' ? (goal ? 'How much did you get done?' : 'How much did you watch?') : 'Time spent'} onClose={onClose}>
       <p className="muted small" style={{ marginTop: 0 }}>{task.title}</p>
       {task.type === 'item' && (
         <label className="field">
           <span>
-            Covered <b className="num">{fmtMinutes(progress)}</b> of {fmtMinutes(max)} left
+            {goal ? 'Done' : 'Covered'} <b className="num">{fmtMinutes(progress)}</b> of {fmtMinutes(max)} left
           </span>
           <input type="range" min={5} max={max} step={5} value={progress} onChange={(e) => setProgress(Number(e.target.value))} />
         </label>

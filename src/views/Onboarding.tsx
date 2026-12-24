@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fmtMinutes } from '../engine/dates';
 import { useApp } from '../state';
-import { saveSettings } from '../store';
+import { ensureGsocGoal, saveSettings } from '../store';
 import { Icon, Stepper } from '../ui/components';
 import { Sync } from './Settings';
 
@@ -13,6 +13,7 @@ export function Onboarding() {
   const [sundayOff, setSundayOff] = useState(false);
   const finish = async () => {
     await saveSettings({ weekdayMinutes: [sundayOff ? 0 : weekend, weekday, weekday, weekday, weekday, weekday, weekend], onboarded: true });
+    await ensureGsocGoal();
   };
   return (
     <div className="onboard page">

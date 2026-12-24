@@ -180,6 +180,13 @@ export function derive(ds: Dataset): Derived {
       ts.backfilled = ld.backfill;
     }
     ts.weak = ts.understood != null && ts.understood <= 2;
+    if (track?.goal) {
+      // Goal milestones (GSoC) are tasks to get done, not lectures to revise.
+      ts.next = undefined;
+      ts.masteryScore = ts.itemsTotal ? ts.itemsDone / ts.itemsTotal : 0;
+      ts.mastered = ts.watched;
+      continue;
+    }
     ts.next = nextRevision(ts.watchedOn, ts.backfilled, ts.revisionsDone, ts.weak);
     const steps: boolean[] = [ts.watched, (ts.understood ?? 0) >= 4, !!(ts.revisionsDone.D7 || ts.revisionsDone.D30)];
     if (track?.mastery.implement) steps.push(ts.implemented);

@@ -109,7 +109,7 @@ export async function addTopicWithItems(input: {
   let order = await maxOrder(input.trackId);
   const items: Item[] = [];
   for (let i = 0; i < input.count; i++) {
-    const label = input.kind === 'problem' ? 'Problem' : 'Lecture';
+    const label = input.kind === 'problem' ? 'Problem' : input.kind === 'task' ? 'Task' : 'Lecture';
     items.push({
       id: uid(),
       trackId: input.trackId,
@@ -344,4 +344,29 @@ export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) 
   const { APNA_DEFAULTS_VERSION } = await import('./engine/apna');
   await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now(), apnaDefaultsVersion: APNA_DEFAULTS_VERSION });
   return ids;
+}
+
+// ---------- GSoC 2027 goal ----------
+/** Add the GSoC goal beside your courses once. Progress, courses and logs are untouched. */
+export async function ensureGsocGoal(): Promise<boolean> {
+  const ds = await loadDataset();
+  if (!ds || !ds.settings.onboarded) return false;
+  const { planGsocGoal } = await import('./engine/gsoc');
+  const plan = planGsocGoal(ds, today());
+  if (!plan) return false;
+  await putRecords('tracks', [plan.track]);
+  await putRecords('topics', plan.topics);
+  await putRecords('items', plan.items);
+  await saveSettings(plan.settings);
+  return true;
+}
+
+/** Undo the extra daily time the GSoC goal added (the goal stays). */
+export async function keepOldGsocHours() {
+  const s = (await db.settings.get('settings'))!;
+  await saveSettings({ weekdayMinutes: s.gsocPrevWeekdayMinutes ?? s.weekdayMinutes, gsocPrevWeekdayMinutes: undefined, gsocNoticeSeen: true });
+}
+
+export async function dismissGsocNotice() {
+  await saveSettings({ gsocNoticeSeen: true });
 }

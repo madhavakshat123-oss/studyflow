@@ -13,7 +13,7 @@ export function Plan() {
   const [reflect, setReflect] = useState<{ topic: Topic; prompt: string } | null>(null);
   const [showHow, setShowHow] = useState(false);
   const totalPlanned = plan.days.reduce((s, d) => s + d.planned, 0);
-  const weights = ds.tracks.filter((t) => t.active && !t.deleted).map((t) => `${t.short} ${t.weight}%`).join(' · ');
+  const weights = ds.tracks.filter((t) => t.active && !t.deleted).map((t) => (t.goal && t.weight <= 0 ? `${t.short} by milestone dates` : `${t.short} ${t.weight}%`)).join(' · ');
   return (
     <div className="page">
       <div className="page-head">
@@ -40,7 +40,7 @@ export function Plan() {
       </div>
       {showHow && (
         <div className="callout" style={{ marginBottom: 14 }}>
-          The plan is rebuilt every time you log. Each day gets your available minutes, minus commitments. Moved tasks go first, then due revisions (up to {Math.round(ds.settings.revisionCap * 100)}% of the day), then course time shared by your weights ({weights}). Every course also gets a weekly minimum. Missed work is never piled onto tomorrow: it stays first in its course and comes back at that course's next slot. No day goes over its time by more than {Math.round(ds.settings.overloadTolerance * 100)}%. Tap a task to see why it's there. Drag a task to another day (or use Move) to fix it in place.
+          The plan is rebuilt every time you log. Each day gets your available minutes, minus commitments. Moved tasks go first, then due revisions (up to {Math.round(ds.settings.revisionCap * 100)}% of the day), then the minutes each goal milestone (GSoC) needs to finish by its due date (up to {Math.round((ds.settings.deadlineCap ?? 0.5) * 100)}% of the day), then course time shared by your weights ({weights}). Every course also gets a weekly minimum. Missed work is never piled onto tomorrow: it stays first in its course and comes back at that course's next slot. No day goes over its time by more than {Math.round(ds.settings.overloadTolerance * 100)}%. Tap a task to see why it's there. Drag a task to another day (or use Move) to fix it in place.
         </div>
       )}
       {(plan.backlog.carriedTasks > 0 || plan.backlog.overdueRevisions > 0) && (

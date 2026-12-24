@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
 import { AppProvider } from './state';
-import { ensureSeed } from './store';
+import { ensureGsocGoal, ensureSeed } from './store';
 import { startSync } from './sync';
 import { ToastHost } from './ui/components';
 import './styles.css';
@@ -14,6 +14,7 @@ async function boot() {
   // Ask the browser to keep our data even under storage pressure.
   void navigator.storage?.persist?.();
   await ensureSeed();
+  await ensureGsocGoal().catch(() => false);
   void startSync();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

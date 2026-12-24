@@ -15,9 +15,12 @@ import { REVISION_STAGES } from './types';
  *      today also subtracts minutes already logged today
  *   2. pinned tasks (moved by you) are placed first
  *   3. due revisions, oldest first, up to `revisionCap` of the day
- *   4. course time: each slot goes to the course furthest below its weekly
+ *   4. deadline work: a milestone with a due date (a goal such as GSoC, or a
+ *      course target date) gets the minutes a day that finish it on time,
+ *      up to `deadlineCap` of the day
+ *   5. course time: each slot goes to the course furthest below its weekly
  *      share (weights), with a weekly minimum so every course keeps moving
- *   5. same-day revision for a topic finished that day, inside the tolerance
+ *   6. same-day revision for a topic finished that day, inside the tolerance
  * Simulation continues past the horizon to project completion dates.
  */
 
@@ -31,6 +34,9 @@ interface QTask {
   subtitle: string;
   remaining: number;
   started: boolean; // part of it was already done
+  start?: ISODate; // not before this day (milestone start)
+  due?: ISODate; // finish by this day (milestone due date or course target)
+  milestone?: string;
 }
 
 interface RevTask {
@@ -50,6 +56,8 @@ export interface ScheduleResult {
   backlog: { overdueRevisions: number; carriedTasks: number; carriedMinutes: number };
   loggedToday: number;
   capacityToday: number;
+  /** Planned finish day of each milestone (topic with a due date) still open. */
+  milestones: Map<string, ISODate | null>;
 }
 
 export const taskKey = {
@@ -127,6 +135,12 @@ export function schedule(
   const topicOrder = new Map<string, number>();
   let orderCounter = 0;
 
+  const timing = (track: Track, topicId?: string): Pick<QTask, 'start' | 'due' | 'milestone'> => {
+    const tp = topicId ? d.topics.get(topicId)?.topic : undefined;
+    const due = tp?.dueDate || track.targetDate || undefined;
+    return { start: tp?.startDate || undefined, due, milestone: tp?.dueDate ? tp.title : due ? track.name : undefined };
+  };
+
   const masteryTasks = (topicId: string): QTask[] => {
     const ts = d.topics.get(topicId);
     const track = ts && trackById.get(ts.topic.trackId);
@@ -142,6 +156,7 @@ export function schedule(
         subtitle: 'From memory, no reference code',
         remaining: st.implementMinutes,
         started: false,
+        ...timing(track, topicId),
       });
     }
     const need = ts.topic.problemsTarget - ts.solvedUnaided;
@@ -155,6 +170,7 @@ export function schedule(
         subtitle: `${ts.solvedUnaided}/${ts.topic.problemsTarget} solved without help`,
         remaining: need * st.practiceMinutes,
         started: ts.solvedUnaided > 0,
+        ...timing(track, topicId),
       });
     }
     return out;
@@ -177,6 +193,7 @@ export function schedule(
       const is = d.items.get(it.id)!;
       if (!is.done) {
         const tp = d.topics.get(it.topicId)?.topic;
+        const tm = timing(t, it.topicId);
         q.push({
           key: taskKey.item(it.id),
           type: 'item',
@@ -184,9 +201,10 @@ export function schedule(
           topicId: it.topicId,
           itemId: it.id,
           title: it.title,
-          subtitle: [tp?.module, tp?.title].filter(Boolean).join(' · '),
+          subtitle: t.goal && tp ? [tp.title, tm.due ? `due ${fmtShort(tm.due)}` : ''].filter(Boolean).join(' · ') : [tp?.module, tp?.title].filter(Boolean).join(' · '),
           remaining: is.remaining,
           started: is.doneMin > 0,
+          ...tm,
         });
         topicPending.set(it.topicId, (topicPending.get(it.topicId) ?? 0) + 1);
       }
@@ -201,7 +219,8 @@ export function schedule(
   const revs: RevTask[] = [];
   const addRev = (topicId: string, stage: RevisionStage, due: ISODate) => {
     const ts = d.topics.get(topicId)!;
-    if (!trackById.has(ts.topic.trackId)) return;
+    const tr = trackById.get(ts.topic.trackId);
+    if (!tr || tr.goal) return;
     revs.push({
       key: taskKey.rev(topicId, stage),
       topicId,
@@ -243,6 +262,23 @@ export function schedule(
   const queuesEmpty = () => [...queues.values()].every((q) => q.length === 0);
   let capacitySeen = 0;
 
+  // Study days ahead (a day with time left counts), for deadline pacing.
+  const availPrefix: number[] = [0];
+  for (let k = 0; k < maxDays; k++) {
+    const c = k === 0 ? Math.max(0, capacityFor(ds, todayDate) - loggedToday) : capacityFor(ds, addDays(todayDate, k));
+    availPrefix.push(availPrefix[k] + (c > 0 ? 1 : 0));
+  }
+  const studyDaysBetween = (from: number, to: number) => {
+    const a = Math.max(0, Math.min(maxDays, from));
+    const b = Math.max(0, Math.min(maxDays, to + 1));
+    return b > a ? availPrefix[b] - availPrefix[a] : 0;
+  };
+  const deadlineCap = st.deadlineCap ?? 0.5;
+  const sharedTrack = (t: Track) => !(t.goal && t.weight <= 0); // zero-share goals take only deadline time
+  const notYet = (x: QTask, date: ISODate) => !!x.start && x.start > date;
+  const milestones = new Map<string, ISODate | null>();
+  for (const tp of d.topics.values()) if (tp.topic.dueDate && !tp.watched && trackById.has(tp.topic.trackId)) milestones.set(tp.topic.id, null);
+
   for (let i = 0; i < maxDays; i++) {
     if (i >= horizon && queuesEmpty()) break;
     const date = addDays(todayDate, i);
@@ -257,6 +293,7 @@ export function schedule(
     const tasks: PlannedTask[] = [];
     let used = 0;
     const record = i < horizon;
+    const dayTrack = new Map<string, number>();
 
     const place = (
       q: QTask | RevTask,
@@ -292,6 +329,7 @@ export function schedule(
       }
       tasks.push(task);
       used += minutes;
+      dayTrack.set(q.trackId, (dayTrack.get(q.trackId) ?? 0) + minutes);
       if (!isRev) {
         plannedWeek.set(q.trackId, (plannedWeek.get(q.trackId) ?? 0) + minutes);
         lastWorkDate.set(q.trackId, date);
@@ -302,6 +340,7 @@ export function schedule(
       if (q.type === 'item' && q.topicId) {
         const left = (topicPending.get(q.topicId) ?? 0) - 1;
         topicPending.set(q.topicId, left);
+        if (left === 0 && milestones.has(q.topicId)) milestones.set(q.topicId, date);
         const ts = d.topics.get(q.topicId);
         if (left === 0 && ts && !ts.watched) {
           // Continue from any revision already logged, so a ticked revision never comes back.
@@ -359,7 +398,67 @@ export function schedule(
       }
     }
 
-    // 3. course time
+    // 3. deadline work: the pace that finishes each open milestone on time
+    if (cap > 0) {
+      const budget = Math.floor(cap * deadlineCap);
+      let dlUsed = 0;
+      const paced: { t: Track; rate: number; bind: QTask; late: boolean }[] = [];
+      for (const t of tracks) {
+        let cum = 0;
+        let best: { rate: number; bind: QTask; late: boolean } | null = null;
+        for (const x of queues.get(t.id)!) {
+          if (pinnedLater(x.key, date)) continue;
+          if (notYet(x, date)) break; // later work in this queue waits for it
+          cum += x.remaining;
+          if (!x.due) continue;
+          const dueIdx = diffDays(x.due, todayDate);
+          const late = dueIdx < i;
+          const rate = late ? cum : cum / Math.max(1, studyDaysBetween(i, dueIdx));
+          if (!best || rate > best.rate) best = { rate, bind: x, late };
+        }
+        if (best) paced.push({ t, ...best });
+      }
+      paced.sort((a, b) => b.rate - a.rate);
+      for (const p of paced) {
+        const q = queues.get(p.t.id)!;
+        let want = Math.ceil(p.rate) - (dayTrack.get(p.t.id) ?? 0);
+        while (want > 0 && dlUsed < budget && used < cap) {
+          const qi = q.findIndex((x) => !pinnedLater(x.key, date));
+          if (qi === -1) break;
+          const task = q[qi];
+          if (notYet(task, date) || !task.due) break;
+          const room = Math.min(cap - used, budget - dlUsed + st.minChunkMin);
+          let chunk = Math.min(task.remaining, want, room);
+          if (chunk < task.remaining) {
+            if (task.remaining - chunk < st.minChunkMin && task.remaining <= room) chunk = task.remaining; // don't leave a crumb
+            else if (chunk < st.minChunkMin) {
+              if (Math.min(task.remaining, st.minChunkMin) > room) break;
+              chunk = Math.min(task.remaining, st.minChunkMin);
+            }
+          }
+          if (chunk <= 0) break;
+          const pace = fmtMinutes(Math.ceil(p.rate));
+          const why = p.late
+            ? `“${p.bind.milestone}” was due ${fmtShort(p.bind.due!)}; catching up comes first (at most ${Math.round(deadlineCap * 100)}% of a day, so your courses keep moving).`
+            : task.milestone === p.bind.milestone
+              ? `“${task.milestone}” is due ${fmtShort(task.due!)}: about ${pace} a day finishes it on time.`
+              : `Part of “${task.milestone}” (due ${fmtShort(task.due!)}). About ${pace} a day keeps every ${p.t.short} milestone on time; the tightest is “${p.bind.milestone}”, due ${fmtShort(p.bind.due!)}.`;
+          const what = task.started ? 'Continues a task you already started. ' : '';
+          const split = chunk < task.remaining ? `Split: ${fmtMinutes(chunk)} now, ${fmtMinutes(task.remaining - chunk)} later. ` : '';
+          place(task, chunk, what + split + why);
+          task.remaining -= chunk;
+          task.started = true;
+          want -= chunk;
+          dlUsed += chunk;
+          if (task.remaining <= 0) {
+            q.splice(qi, 1);
+            finishQTask(task);
+          }
+        }
+      }
+    }
+
+    // 4. course time
     const blocked = new Set<string>();
     for (let guard = 0; guard < 200; guard++) {
       const room = cap - used;
@@ -371,6 +470,7 @@ export function schedule(
         const qi = q.findIndex((x) => !pinnedLater(x.key, date));
         if (qi === -1) continue;
         const task = q[qi];
+        if (notYet(task, date)) continue;
         let chunk = Math.min(task.remaining, room);
         if (chunk < task.remaining) {
           // Never leave a piece shorter than minChunk on either side of a split.
@@ -383,8 +483,11 @@ export function schedule(
         candidates.push({ t, q: task, qi, chunk });
       }
       if (!candidates.length) break;
+      // A zero-share goal only gets course time when no course has work left.
+      const shared = candidates.filter((c) => sharedTrack(c.t));
+      if (shared.length) candidates.splice(0, candidates.length, ...shared);
       const W = candidates.reduce((s, c) => s + c.t.weight, 0) || 1;
-      const weekTotal = [...plannedWeek.values()].reduce((s, v) => s + v, 0);
+      const weekTotal = [...plannedWeek.entries()].reduce((s, [id, v]) => s + (sharedTrack(trackById.get(id) ?? ({} as Track)) ? v : 0), 0);
       const daysLeft = Math.max(1, 7 - diffDays(date, weekStart));
       let best: (typeof candidates)[number] | null = null;
       let bestScore = -Infinity;
@@ -406,6 +509,7 @@ export function schedule(
       let why: string;
       if (bestFloor) why = `Keeps ${c.t.name} moving: it needs at least ${fmtMinutes(c.t.minWeeklyMin)} a week.`;
       else if (below > 0) why = `${c.t.name} is ${fmtMinutes(below)} below its ${c.t.weight}% share this week.`;
+      else if (!sharedTrack(c.t)) why = `Your courses have no work that fits here, so ${c.t.name} gets ahead of its deadlines.`;
       else if (candidates.length === 1) why = `${c.t.name} is the only course with work that fits here.`;
       else why = `${c.t.name} has the highest share (${c.t.weight}%) among courses at their target.`;
       let what = '';
@@ -427,7 +531,7 @@ export function schedule(
       }
     }
 
-    // 4. same-day revision for topics finished today, inside the tolerance
+    // 5. same-day revision for topics finished today, inside the tolerance
     for (const r of revs.filter((x) => x.stage === 'D0' && x.due === date && !pinnedLater(x.key, date))) {
       const m = st.revisionMinutes.D0;
       if (cap > 0 && used + m <= hardLimit) placeRevision(r, 'You finish this topic today. ');
@@ -473,5 +577,6 @@ export function schedule(
     backlog: { overdueRevisions, carriedTasks, carriedMinutes },
     loggedToday,
     capacityToday: capacityFor(ds, todayDate),
+    milestones,
   };
 }

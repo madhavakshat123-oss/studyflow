@@ -127,7 +127,7 @@ export function Insights() {
                   <Bar value={st.pct} color={t.color} />
                   <div className="tiny muted" style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                     <span>
-                      {hours(mins)} in 30 days · {share}% of time (target {t.weight}%)
+                      {hours(mins)} in 30 days · {share}% of time ({t.goal && t.weight <= 0 ? 'paced by milestones' : `target ${t.weight}%`})
                     </span>
                     <span>{eta ? `ETA ${fmtShort(eta)}` : st.itemsTotal ? 'No ETA' : 'No lectures'}</span>
                   </div>

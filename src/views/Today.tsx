@@ -5,7 +5,8 @@ import { capacityFor } from '../engine/scheduler';
 import { consistency, minutesByTrackInRange, totalMinutes } from '../engine/analytics';
 import type { Log, Topic } from '../engine/types';
 import { useApp } from '../state';
-import { toggleRestDate, undoLogs } from '../store';
+import { dismissGsocNotice, keepOldGsocHours, toggleRestDate, undoLogs } from '../store';
+import { GSOC_APPLY_CLOSES, GSOC_APPLY_OPENS, GSOC_READY_BY, GSOC_TRACK_ID, daysToApply } from '../engine/gsoc';
 import { Bar, Icon, Ring, Stat } from '../ui/components';
 import { ReflectionSheet, TaskRow } from './TaskRow';
 import type { Route } from '../App';
@@ -23,8 +24,9 @@ export function Today({ go }: { go: (r: Route) => void }) {
   let weekTarget = 0;
   for (let i = 0; i < 7; i++) weekTarget += capacityFor(ds, addDays(ws, i));
   const weekActual = [...minutesByTrackInRange(ds, ws, todayDate).values()].reduce((a, b) => a + b, 0);
-  const mastered = [...d.tracks.values()].reduce((s, t) => s + t.topicsMastered, 0);
-  const topicsTotal = [...d.tracks.values()].reduce((s, t) => s + t.topicsTotal, 0);
+  const courseStates = [...d.tracks.values()].filter((t) => !t.track.goal);
+  const mastered = courseStates.reduce((s, t) => s + t.topicsMastered, 0);
+  const topicsTotal = courseStates.reduce((s, t) => s + t.topicsTotal, 0);
   const hasContent = ds.items.some((i) => !i.deleted);
   const todaysLogs = live(ds.logs)
     .filter((l) => l.date === todayDate && !l.backfill)
@@ -45,6 +47,8 @@ export function Today({ go }: { go: (r: Route) => void }) {
         </div>
         <SyncBadge onClick={() => go('settings')} />
       </div>
+
+      <GsocNotice />
 
       {!hasContent && (
         <div className="card" style={{ marginBottom: 12 }}>
@@ -163,6 +167,8 @@ export function Today({ go }: { go: (r: Route) => void }) {
             )}
           </div>
 
+          <GsocCard go={go} />
+
           <div className="section-title">
             <h2>Courses</h2>
             <button className="btn ghost sm" onClick={() => go('courses')}>
@@ -170,7 +176,7 @@ export function Today({ go }: { go: (r: Route) => void }) {
             </button>
           </div>
           <div className="card">
-            {d.activeTracks.map((t, i) => {
+            {d.activeTracks.filter((t) => !t.goal).map((t, i) => {
               const st = d.tracks.get(t.id)!;
               const eta = plan.eta.get(t.id);
               const late = eta && t.targetDate ? diffDays(eta, t.targetDate) : 0;
@@ -224,5 +230,104 @@ function DoneRow({ log }: { log: Log }) {
         <Icon name="undo" size={15} />
       </button>
     </div>
+  );
+}
+
+function hoursLabel(m: number) {
+  return fmtMinutes(m);
+}
+
+function GsocNotice() {
+  const { ds, d } = useApp();
+  const s = ds.settings;
+  const track = ds.tracks.find((t) => t.id === GSOC_TRACK_ID && !t.deleted);
+  if (!track || !s.gsocVersion || s.gsocNoticeSeen) return null;
+  const tasks = (d.itemsByTrack.get(GSOC_TRACK_ID) ?? []).length;
+  const milestones = (d.topicsByTrack.get(GSOC_TRACK_ID) ?? []).length;
+  const prev = s.gsocPrevWeekdayMinutes;
+  const wk = (xs: number[]) => xs[1] || xs.find((x) => x > 0) || 0;
+  const we = (xs: number[]) => xs[6] || xs[0] || 0;
+  return (
+    <div className="card" style={{ marginBottom: 12, borderLeft: `4px solid ${track.color}` }}>
+      <h3 style={{ marginTop: 0 }}>GSoC 2027 is now part of your plan</h3>
+      <p className="small muted" style={{ marginTop: 4 }}>
+        {tasks} tasks in {milestones} milestones from the SigmaX GSoC session, paced so your proposal is ready by {fmtShort(GSOC_READY_BY)} (applications open {fmtShort(GSOC_APPLY_OPENS)}). Your courses and progress are unchanged.
+      </p>
+      {prev && (
+        <p className="small" style={{ marginTop: 4 }}>
+          To keep your courses on pace, daily time is now <b>{hoursLabel(wk(s.weekdayMinutes))}</b> on weekdays (was {hoursLabel(wk(prev))}) and <b>{hoursLabel(we(s.weekdayMinutes))}</b> on weekends (was {hoursLabel(we(prev))}).
+        </p>
+      )}
+      <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+        <button className="btn primary sm" onClick={() => void dismissGsocNotice()}>
+          OK
+        </button>
+        {prev && (
+          <button className="btn sm" onClick={() => void keepOldGsocHours()}>
+            Keep my old hours
+          </button>
+        )}
+      </div>
+      {prev && <p className="tiny faint" style={{ marginBottom: 0 }}>With your old hours GSoC still keeps its dates; your courses finish about 1–2 weeks later.</p>}
+    </div>
+  );
+}
+
+function GsocCard({ go }: { go: (r: Route) => void }) {
+  const { d, plan, todayDate } = useApp();
+  const track = d.activeTracks.find((t) => t.id === GSOC_TRACK_ID);
+  if (!track) return null;
+  const st = d.tracks.get(track.id)!;
+  const topics = d.topicsByTrack.get(track.id) ?? [];
+  const next = topics.find((tp) => !d.topics.get(tp.id)?.watched);
+  const ns = next ? d.topics.get(next.id)! : undefined;
+  const finish = next ? plan.milestones.get(next.id) : undefined;
+  const late = next?.dueDate && finish ? diffDays(finish, next.dueDate) : 0;
+  const days = daysToApply(todayDate);
+  const doneTopics = topics.filter((tp) => d.topics.get(tp.id)?.watched).length;
+  return (
+    <>
+      <div className="section-title">
+        <h2>GSoC 2027</h2>
+        <button className="btn ghost sm" onClick={() => go('courses')}>
+          Milestones <Icon name="chevron" size={15} />
+        </button>
+      </div>
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+          <span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="dot" style={{ background: track.color }} />
+            {days > 0 ? `Applications open in ${days} day${days === 1 ? '' : 's'}` : todayDate <= GSOC_APPLY_CLOSES ? 'Applications are open' : 'Applications closed'}
+          </span>
+          <span className="num small">
+            {Math.round(st.pct)}% <span className="faint">· {st.itemsDone}/{st.itemsTotal} tasks</span>
+          </span>
+        </div>
+        <Bar value={st.pct} color={track.color} />
+        {next && ns ? (
+          <div style={{ marginTop: 10 }}>
+            <div className="small" style={{ fontWeight: 600 }}>
+              Next milestone · {doneTopics + 1} of {topics.length}
+            </div>
+            <div className="small">{next.title}</div>
+            <div className="tiny muted" style={{ marginTop: 3 }}>
+              {ns.itemsDone}/{ns.itemsTotal} done
+              {next.startDate && next.startDate > todayDate ? ` · starts ${fmtShort(next.startDate)}` : ''}
+              {next.dueDate ? ` · due ${fmtShort(next.dueDate)}` : ''}
+              {next.dueDate &&
+                (finish ? (
+                  late > 0 ? (
+                    <span style={{ color: '#ff6961' }}> · planned {fmtShort(finish)}, {late}d late: add time or move a date</span>
+                  ) : (
+                    <span style={{ color: '#30d158' }}> · on time (planned {fmtShort(finish)})</span>
+                  )
+                ) : null)}
+            </div>
+          </div>
+        ) : (
+          <div className="tiny muted" style={{ marginTop: 8 }}>All milestones done.</div>
+        )}
+      </div>
+    </>
   );
 }

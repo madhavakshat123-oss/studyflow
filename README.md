@@ -23,9 +23,10 @@ The plan is rebuilt from your current state every time you log. Yesterday's list
 1. **Capacity:** minutes for that weekday, minus commitments. Rest days get 0, and today also subtracts what you've already logged.
 2. **Moved tasks first:** tasks you dragged or moved stay on the day you chose.
 3. **Due revisions:** oldest first, using at most 25% of the day. Overflow moves to the next day, so revisions are delayed but never dropped.
-4. **Course time:** shared by weights (Java DSA 40, Problem Solving 30, Aptitude 15, Web Dev 15). Each slot goes to the course furthest below its weekly share. Each course also has a weekly minimum, so all four keep moving.
-5. **Same-day revision:** when the plan finishes a topic, its same-day revision is added, within a 10% overload allowance.
-6. **Splitting:** lectures split across days only if both pieces are at least 20 minutes.
+4. **Deadline work:** a goal milestone with a due date (GSoC 2027), or a course with a target date, gets the minutes a day that finish it on time, using at most half the day. A milestone with a start date isn't planned before it.
+5. **Course time:** shared by weights (Java DSA 40, Problem Solving 30, Aptitude 15, Web Dev 15). Each slot goes to the course furthest below its weekly share. Each course also has a weekly minimum, so all four keep moving.
+6. **Same-day revision:** when the plan finishes a topic, its same-day revision is added, within a 10% overload allowance.
+7. **Splitting:** lectures split across days only if both pieces are at least 20 minutes.
 
 A missed lecture stays first in its course queue and returns at that course's next slot, so tomorrow never gets a whole missed day. Each task shows a plain-language reason. Completion dates come from simulating forward until each course is finished.
 
@@ -71,6 +72,22 @@ npm run build    # production build in dist/
 5. Optional: create a Shortcuts automation that runs the script every morning, which refreshes your reminders daily.
 
 The widget reads a read-only summary with a random token. To revoke the token, tap **Revoke and make a new token**. [`scriptable/StudyFlowWidget.js`](scriptable/StudyFlowWidget.js) is a template; the app generates a filled-in copy for you.
+
+## GSoC 2027 sub-goal
+
+Your SigmaX courses stay the main goal. GSoC 2027 sits beside them as a goal of 35 tasks in 7 milestones, based on the SigmaX GSoC mentorship session and the official 2027 dates:
+
+| Milestone | Window |
+| --- | --- |
+| Foundations: Git, GitHub and the GSoC rules | now – 10 Jan |
+| Choose your organisations | – 24 Jan |
+| First floor: start contributing | – 17 Feb |
+| Pick your 2027 project | 18 – 24 Feb (accepted orgs are announced 18 Feb) |
+| The apartment: proposal and a significant contribution | – 14 Mar |
+| Apply early in the window | 15 – 20 Mar (applications close 30 Mar, 11:30 pm IST) |
+| Keep going until results | 21 Mar – 28 Apr (results 29 Apr) |
+
+Everything the application needs is due 14 Mar, the day before the form opens. The goal is added once, on top of your existing plan: no course, lecture or log changes. Daily time grows by what the goal's busiest stretch needs (45 minutes a study day for the default list), so course finish dates stay where they were; **Keep my old hours** on Today undoes that. Ticking a GSoC task asks for no rating and creates no revisions. Change a milestone's dates or a task's minutes in Courses → GSoC 2027; pause the goal with its switch in Settings → Course allocation. The SigmaX GSoC recording becomes the first task (its 80 must-watch minutes) instead of 2 h 51 min of Java DSA.
 
 ## Update from Apna College (recommended)
 

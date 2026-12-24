@@ -82,7 +82,9 @@ function Hours() {
 
 function Allocation() {
   const { ds } = useApp();
-  const tracks = ds.tracks.filter((t) => !t.deleted).sort((a, b) => a.priority - b.priority);
+  const all = ds.tracks.filter((t) => !t.deleted).sort((a, b) => a.priority - b.priority);
+  const goals = all.filter((t) => t.goal && t.weight <= 0);
+  const tracks = all.filter((t) => !goals.includes(t));
   const sum = tracks.filter((t) => t.active).reduce((s, t) => s + t.weight, 0);
   const balance = () => {
     const active = tracks.filter((t) => t.active);
@@ -116,6 +118,18 @@ function Allocation() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} className="small muted">
             <span>Weekly minimum</span>
             <Stepper value={t.minWeeklyMin} step={15} max={1200} format={fmtMinutes} onChange={(v) => void saveTrack(t.id, { minWeeklyMin: v })} />
+          </div>
+        </div>
+      ))}
+      {goals.map((t) => (
+        <div key={t.id} style={{ padding: '12px 16px', borderTop: '1px solid var(--sep)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="dot" style={{ background: t.color }} />
+            <span style={{ flex: 1, fontWeight: 600 }}>{t.name}</span>
+            <Switch on={t.active} label={`${t.name} active`} onChange={(v) => void saveTrack(t.id, { active: v })} />
+          </div>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            Paced by its milestone dates (up to half a day), not by a share. Turn it off to pause the goal; its progress is kept.
           </div>
         </div>
       ))}

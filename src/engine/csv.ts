@@ -89,7 +89,7 @@ export function importCSV(
     }
     const module = get('module');
     const kindRaw = get('kind').toLowerCase();
-    const kind: ItemKind = kindRaw === 'problem' ? 'problem' : 'lecture';
+    const kind: ItemKind = kindRaw === 'problem' ? 'problem' : kindRaw === 'task' ? 'task' : 'lecture';
     const durRaw = get('duration_min');
     const duration = durRaw ? Number(durRaw) : 30;
     if (!Number.isFinite(duration) || duration <= 0 || duration > 600) {

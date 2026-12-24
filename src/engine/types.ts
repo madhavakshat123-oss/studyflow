@@ -25,6 +25,9 @@ export interface Track extends SyncMeta {
   targetDate?: ISODate | null;
   active: boolean;
   mastery: MasterySteps;
+  /** A goal (e.g. GSoC 2027) made of tasks with milestone dates: no revisions,
+   *  ratings or mastery steps; its time comes from its deadlines, not a share. */
+  goal?: boolean;
 }
 
 export interface Topic extends SyncMeta {
@@ -34,9 +37,11 @@ export interface Topic extends SyncMeta {
   order: number;
   problemsTarget: number; // problems to solve without help before mastery
   extId?: string; // e.g. apna:<course>:<section> for imported topics
+  startDate?: ISODate | null; // milestone: its tasks are not planned before this day
+  dueDate?: ISODate | null; // milestone: its tasks are paced to finish by this day
 }
 
-export type ItemKind = 'lecture' | 'problem';
+export type ItemKind = 'lecture' | 'problem' | 'task';
 
 export interface Item extends SyncMeta {
   trackId: string;
@@ -104,6 +109,11 @@ export interface Settings extends SyncMeta {
   apnaSince?: ISODate; // first import day: earlier completions count as done before StudyFlow
   apnaLastImport?: number;
   apnaDefaultsVersion?: number; // which set of default section choices the saved mapping came from
+  // GSoC goal
+  gsocVersion?: number; // GSoC task list version added to this plan
+  gsocPrevWeekdayMinutes?: number[]; // daily hours before the GSoC goal added time
+  gsocNoticeSeen?: boolean;
+  deadlineCap?: number; // max share of a day that deadline-paced goal work may take (default 0.5)
 }
 
 export interface PlanHistory {

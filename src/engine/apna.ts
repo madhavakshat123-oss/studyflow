@@ -1,3 +1,4 @@
+import { isGsocSessionUnit } from './gsoc';
 import { toISO } from './dates';
 import type { Derived } from './derive';
 import type { Dataset, ISODate, Item, ItemKind, Log, Topic } from './types';
@@ -168,6 +169,9 @@ export function planImport(
   const problemMin = opts.problemMin ?? ds.settings.practiceMinutes ?? 20;
   const since = ds.settings.apnaSince ?? todayDate;
   const validTracks = new Set(ds.tracks.filter((t) => !t.deleted).map((t) => t.id));
+  const goalTracks = new Set(ds.tracks.filter((t) => !t.deleted && t.goal).map((t) => t.id));
+  // The GSoC goal's "watch the session" task, waiting for its Apna College lecture.
+  const gsocWatch = ds.items.find((i) => i.id === 'gsoc-watch' && !i.deleted && !i.extId && goalTracks.has(i.trackId));
   const topicsByExt = new Map(ds.topics.filter((t) => t.extId).map((t) => [t.extId!, t]));
   const itemsByExt = new Map(ds.items.filter((i) => i.extId).map((i) => [i.extId!, i]));
   const outTopics: Topic[] = [];
@@ -212,13 +216,37 @@ export function planImport(
 
       for (const u of studyUnits) {
         const kind = unitKind(u.type)!;
-        const ord = (order.get(trackId) ?? 0) + 1;
-        order.set(trackId, ord);
         let duration = u.durationSec > 0 ? Math.max(1, Math.round(u.durationSec / 60)) : kind === 'problem' ? problemMin : lectureMin;
         if (kind === 'lecture' && !(u.durationSec > 0)) noDuration++;
         const ext = `apna:${course.id}:${u.id}`;
         const existing = itemsByExt.get(ext);
+        // A lecture you moved into a goal (the GSoC recording) keeps its place,
+        // title and length there; only its completion comes from Apna College.
+        const adopt = !existing && kind === 'lecture' && gsocWatch && isGsocSessionUnit(u.title) ? gsocWatch : undefined;
+        const inGoal = !!adopt || (!!existing && !existing.deleted && goalTracks.has(existing.trackId));
+        const ord = inGoal ? 0 : (order.get(trackId) ?? 0) + 1;
+        if (!inGoal) order.set(trackId, ord);
         if (existing?.deleted) continue;
+        if (inGoal) {
+          const kept: Item = adopt ? { ...adopt, extId: ext } : existing!;
+          if (adopt) {
+            outItems.push(kept);
+            sum(kept.trackId).updatedItems++;
+          }
+          if (unitDone(u) && !d.items.get(kept.id)?.done) {
+            let when = u.latestAt > 0 ? toISO(new Date(u.latestAt * 1000)) : todayDate;
+            if (when > todayDate) when = todayDate;
+            const remaining = d.items.get(kept.id)?.remaining ?? kept.durationMin;
+            const spent = u.activeSec > 0 ? Math.min(Math.round(u.activeSec / 60), kept.durationMin * 3) : kept.durationMin;
+            logs.push({ date: when < since ? since : when, kind: 'item', trackId: kept.trackId, itemId: kept.id, topicId: kept.topicId, progressMin: remaining, complete: true, minutesSpent: when < since ? 0 : spent, backfill: when < since ? true : undefined, notes: when < since ? undefined : 'From Apna College' });
+            if (when < since) sum(kept.trackId).doneBefore++;
+            else {
+              sum(kept.trackId).newlyDone++;
+              sum(kept.trackId).minutesLogged += spent;
+            }
+          }
+          continue;
+        }
         let item: Item;
         if (!existing) {
           item = { id: newId(), trackId, topicId: topic.id, kind, title: u.title || section.title, order: ord, durationMin: duration, extId: ext, updatedAt: 0 };
