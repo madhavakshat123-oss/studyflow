@@ -3,7 +3,7 @@ import { addDays } from '../dates';
 import { derive } from '../derive';
 import { defaultSettings, defaultTracks } from '../defaults';
 import { schedule } from '../scheduler';
-import { GSOC_MILESTONES, GSOC_READY_BY, GSOC_TRACK_ID, GSOC_VERSION, planGsocGoal } from '../gsoc';
+import { GSOC_DONE_IDS, GSOC_MILESTONES, GSOC_READY_BY, GSOC_SESSION_PART_IDS, GSOC_TRACK_ID, GSOC_VERSION, planGsocGoal } from '../gsoc';
 import { planImport, type ApnaSnapshot } from '../apna';
 import type { Dataset, Item, Log, Topic } from '../types';
 
@@ -34,7 +34,8 @@ function withGsoc(ds: Dataset): Dataset {
     ...ds,
     tracks: [...ds.tracks, up.track],
     topics: [...ds.topics, ...up.topics],
-    items: [...ds.items.filter((i) => !up.items.some((u) => u.id === i.id)), ...up.items],
+    items: [...ds.items.filter((i) => !up.items.some((u) => u.id === i.id) && !up.retired.some((u) => u.id === i.id)), ...up.items, ...up.retired],
+    logs: [...ds.logs, ...up.logs],
     settings: { ...ds.settings, ...up.settings },
   };
 }
@@ -52,8 +53,12 @@ describe('GSoC goal', () => {
     expect(up.addedPerDay).toBe(45);
     expect(up.settings.weekdayMinutes).toEqual([345, 285, 285, 285, 285, 285, 345]);
     expect(up.settings.gsocPrevWeekdayMinutes).toEqual([300, 240, 240, 240, 240, 240, 300]);
+    // The tasks finished in the 24 Dec setup session are ticked, with no study time counted.
+    expect(up.logs.map((l) => l.itemId)).toEqual(GSOC_DONE_IDS);
+    expect(up.logs.every((l) => l.complete && l.backfill && l.minutesSpent === 0)).toBe(true);
     const after = withGsoc(ds);
-    expect(after.logs).toHaveLength(1);
+    expect(after.logs).toHaveLength(1 + GSOC_DONE_IDS.length);
+    expect(after.logs.filter((l) => l.trackId !== GSOC_TRACK_ID)).toEqual([ds.logs[0]]);
     expect(planGsocGoal(after, T0)).toBeNull();
     expect(after.settings.gsocVersion).toBe(GSOC_VERSION);
   });
@@ -66,10 +71,12 @@ describe('GSoC goal', () => {
     const up = planGsocGoal(ds, T0)!;
     expect(up.movedSession).toBe(true);
     const moved = up.items.find((i) => i.id === 'rec')!;
-    expect(moved).toMatchObject({ trackId: GSOC_TRACK_ID, topicId: 'gsoc-m1', durationMin: 80, extId: 'apna:sigmax:u1' });
+    expect(moved).toMatchObject({ trackId: GSOC_TRACK_ID, topicId: 'gsoc-m1', durationMin: 35, extId: 'apna:sigmax:u1' });
     expect(up.items.some((i) => i.id === 'gsoc-watch')).toBe(false);
     const d = derive(withGsoc(ds));
-    expect(d.items.get('rec')!.remaining).toBe(50);
+    expect(d.items.get('rec')!.remaining).toBe(5);
+    // Still unwatched: the later session parts stay to do.
+    expect(up.logs.some((l) => GSOC_SESSION_PART_IDS.includes(l.itemId!))).toBe(false);
   });
 
   it('meets every milestone and keeps the course pace with the extra time', () => {
@@ -130,7 +137,7 @@ describe('GSoC goal', () => {
     ds.settings.apnaSince = '2026-12-17';
     const r = planImport(ds, derive(ds), snap, { 'sigmax:live': 'java-dsa' }, T0, id);
     const adopted = r.items.find((i) => i.id === 'gsoc-watch')!;
-    expect(adopted).toMatchObject({ trackId: GSOC_TRACK_ID, extId: 'apna:sigmax:u9', durationMin: 80 });
+    expect(adopted).toMatchObject({ trackId: GSOC_TRACK_ID, extId: 'apna:sigmax:u9', durationMin: 35 });
     expect(r.items.some((i) => i.trackId === 'java-dsa' && /gsoc/i.test(i.title))).toBe(false);
     expect(r.logs).toHaveLength(1);
     expect(r.logs[0]).toMatchObject({ itemId: 'gsoc-watch', trackId: GSOC_TRACK_ID, complete: true });
@@ -139,5 +146,40 @@ describe('GSoC goal', () => {
     const again = planImport(ds, derive(ds), { ...snap, courses: [{ ...snap.courses[0], sections: [{ ...snap.courses[0].sections[0], units: [{ ...snap.courses[0].sections[0].units[0], completed: false, activeSec: 0 }] }] }] }, { 'sigmax:live': 'java-dsa' }, T0, id);
     expect(again.items).toHaveLength(0);
     expect(again.logs).toHaveLength(0);
+  });
+  it('ticks the later session parts when the whole recording is already watched', () => {
+    const ds = courseDs();
+    const rec: Item = { id: 'rec', trackId: 'java-dsa', topicId: ds.topics[0].id, kind: 'lecture', title: 'GSoC Mentorship Session (Recording)', order: 999, durationMin: 171, extId: 'apna:sigmax:u1', updatedAt: 1 };
+    ds.items.push(rec);
+    ds.logs.push({ id: 'w', createdAt: 1, updatedAt: 1, date: '2026-12-22', kind: 'item', trackId: 'java-dsa', itemId: 'rec', topicId: rec.topicId, progressMin: 171, complete: true, minutesSpent: 171 });
+    const up = planGsocGoal(ds, T0)!;
+    const parts = up.logs.filter((l) => GSOC_SESSION_PART_IDS.includes(l.itemId!));
+    expect(parts.map((l) => l.itemId)).toEqual(GSOC_SESSION_PART_IDS);
+    expect(parts.every((l) => l.complete && l.minutesSpent === 0)).toBe(true);
+  });
+
+  it('updates a version 1 plan without losing logged work or changing the hours again', () => {
+    const v1Watch: Item = { id: 'rec', trackId: GSOC_TRACK_ID, topicId: 'gsoc-m1', kind: 'task', title: 'GSoC session: watch the must-watch parts (see watch guide)', order: 1, durationMin: 80, extId: 'apna:sigmax:u1', updatedAt: 1 };
+    const kept: Item = { id: 'gsoc-t07', trackId: GSOC_TRACK_ID, topicId: 'gsoc-m2', kind: 'task', title: 'Filter orgs', order: 8, durationMin: 60, updatedAt: 1 };
+    const dropped: Item = { id: 'gsoc-t12', trackId: GSOC_TRACK_ID, topicId: 'gsoc-m2', kind: 'task', title: 'Set up top org', order: 13, durationMin: 150, updatedAt: 1 };
+    const base = courseDs();
+    const ds: Dataset = {
+      ...base,
+      tracks: [...base.tracks, { ...planGsocGoal(base, T0)!.track }],
+      items: [...base.items, v1Watch, kept, dropped],
+      logs: [{ id: 'k', createdAt: 1, updatedAt: 1, date: T0, kind: 'item', trackId: GSOC_TRACK_ID, itemId: 'gsoc-t07', topicId: 'gsoc-m2', progressMin: 20, minutesSpent: 20 }],
+      settings: { ...base.settings, gsocVersion: 1, gsocPrevWeekdayMinutes: [300, 240, 240, 240, 240, 240, 300], weekdayMinutes: [345, 285, 285, 285, 285, 285, 345] },
+    };
+    const up = planGsocGoal(ds, T0)!;
+    expect(up.fromVersion).toBe(1);
+    // The recording stays the watch task (found by its old title), with its new length.
+    expect(up.items.find((i) => i.id === 'rec')).toMatchObject({ title: expect.stringMatching(/^SigmaX GSoC session 32:00/), durationMin: 35, extId: 'apna:sigmax:u1' });
+    expect(up.items.some((i) => i.id === 'gsoc-watch')).toBe(false);
+    // A replaced task with work logged on it is kept; an untouched one is retired.
+    expect(up.retired.map((i) => i.id)).toEqual(['gsoc-t12']);
+    expect(up.retired.every((i) => i.deleted)).toBe(true);
+    // The same 45 extra minutes are needed, so the hours are not changed again.
+    expect(up.settings.weekdayMinutes).toBeUndefined();
+    expect(planGsocGoal({ ...ds, settings: { ...ds.settings, ...up.settings } }, T0)).toBeNull();
   });
 });

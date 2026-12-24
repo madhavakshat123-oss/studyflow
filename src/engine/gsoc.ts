@@ -1,27 +1,44 @@
 import { addDays, diffDays, weekday } from './dates';
-import type { Dataset, ISODate, Item, Settings, Topic, Track } from './types';
+import type { Dataset, ISODate, Item, Log, Settings, Topic, Track } from './types';
 
 /*
  * GSoC 2027 as a sub-goal next to your SigmaX courses.
  *
- * Built from the SigmaX GSoC mentorship session (20 Dec 2026): learn Git and one
- * language, pick active orgs, contribute steadily from December ("first floor"),
- * take on bigger issues and write the proposal in February-March ("the apartment"),
- * with the official 2027 dates: accepted orgs 18 Feb, applications 15-30 Mar,
- * results 29 Apr. Everything you need for the application is due 14 Mar, the day
- * before the application form opens.
+ * Version 2 is the concrete plan agreed on 24 Dec 2026: Java first, JabRef as the
+ * organisation (OpenMRS or Jenkins as backups), tools and Git practice done that day,
+ * then Gradle + JUnit on your own SigmaX DSA code, JabRef running locally, first
+ * pull requests, and the proposal. Official 2027 dates: accepted orgs 18 Feb,
+ * applications 15-30 Mar, results 29 Apr. Everything you need for the application
+ * is due 14 Mar, the day before the form opens. April is exam month: light touch.
+ *
+ * The milestones follow the SigmaX GSoC mentorship session (20 Dec 2026): how to
+ * prepare, exploring an org like its live demo, "first floor" (Dec-Jan: steady small
+ * contributions) and "the apartment" (Feb-Mar: a significant contribution and the
+ * proposal). Its must-watch parts come right before the step each one explains.
  *
  * Ids are fixed so two devices that both add the goal write the same records.
+ * Ids kept from version 1 keep the progress you logged on them.
  */
 
-export const GSOC_VERSION = 1;
+export const GSOC_VERSION = 2;
 export const GSOC_TRACK_ID = 'gsoc';
 export const GSOC_COLOR = '#e24d8b';
+export const GSOC_ORG = 'JabRef';
 export const GSOC_APPLY_OPENS: ISODate = '2027-03-15';
 export const GSOC_APPLY_CLOSES: ISODate = '2027-03-30';
 export const GSOC_READY_BY: ISODate = '2027-03-14';
 const WATCH_ID = 'gsoc-watch';
-const WATCH_TITLE = 'GSoC session: watch the must-watch parts (see watch guide)';
+const WATCH_TITLE = 'SigmaX GSoC session 32:00–52:50, 2:09–2:14, 2:30–2:39: how to prepare, dates, The PLAN';
+/** The title version 1 gave the watch task, to find it when updating. */
+const WATCH_TITLE_V1 = 'GSoC session: watch the must-watch parts (see watch guide)';
+/** Session parts that sit later in the plan; ticked too if you already watched the whole recording. */
+export const GSOC_SESSION_PART_IDS = ['gsoc-t45', 'gsoc-t46'];
+
+/** Finished on 24 Dec 2026 in the setup session: ticked off when the plan is added (no time logged). */
+export const GSOC_DONE_ON: ISODate = '2026-12-24';
+export const GSOC_DONE_IDS = ['gsoc-t35', 'gsoc-t02', 'gsoc-t03', 'gsoc-t08'];
+/** Version 1 tasks the JabRef plan replaces. Kept if you logged any work on them. */
+export const GSOC_RETIRED_IDS = ['gsoc-t07', 'gsoc-t12', 'gsoc-t19', 'gsoc-t20'];
 
 interface MilestoneDef {
   id: string;
@@ -34,86 +51,108 @@ interface MilestoneDef {
 export const GSOC_MILESTONES: MilestoneDef[] = [
   {
     id: 'gsoc-m1',
-    title: 'Foundations: Git, GitHub and the GSoC rules',
-    due: '2027-01-10',
+    title: 'How to prepare: Mac set up, Git practised, org chosen',
+    due: '2026-12-31',
     tasks: [
-      [WATCH_ID, WATCH_TITLE, 80],
-      ['gsoc-t01', 'Read the official GSoC Contributor Guide and FAQ', 60],
-      ['gsoc-t02', 'Git basics: commit, branch, merge, log (practise in a test repo)', 90],
-      ['gsoc-t03', 'GitHub flow: fork, clone, branch, push, open a pull request', 90],
-      ['gsoc-t04', 'Sync a fork with upstream and resolve a merge conflict', 60],
-      ['gsoc-t05', 'Polish your GitHub profile: README and pinned projects', 45],
-      ['gsoc-t06', 'Write a short bio: skills, projects, links (for proposals)', 30],
+      ['gsoc-t35', 'Install Homebrew, Git, GitHub CLI, JDK 25 (Temurin) and IntelliJ', 60],
+      ['gsoc-t02', 'Git basics: branch, status, diff, commit (practised on first-contributions)', 45],
+      ['gsoc-t03', 'Fork, branch, push, pull request: first-contributions PR merged', 60],
+      ['gsoc-t08', 'Choose your organisation: JabRef (Java); backups OpenMRS, Jenkins', 30],
+      [WATCH_ID, WATCH_TITLE, 35],
+      ['gsoc-t01', 'Read the official GSoC Contributor Guide, rules and FAQ', 60],
     ],
   },
   {
     id: 'gsoc-m2',
-    title: 'Choose your organisations',
-    due: '2027-01-24',
+    title: 'How to prepare: Gradle and JUnit with your SigmaX DSA code',
+    due: '2026-12-31',
     tasks: [
-      ['gsoc-t07', 'Filter gsocorganizations.dev by your language; list 10 orgs', 60],
-      ['gsoc-t08', 'Check each org is active (commits, PRs, chat); shortlist 3', 90],
-      ['gsoc-t09', 'Read the ideas pages and past successful projects of your 3 orgs', 90],
-      ['gsoc-t10', 'Join their chat or mailing list and introduce yourself', 45],
-      ['gsoc-t11', 'Read CONTRIBUTING.md, code of conduct and setup docs (top org)', 60],
-      ['gsoc-t12', 'Set up your top org’s project locally; run it and its tests', 150],
+      ['gsoc-t36', 'gradle-junit-practice: write BinarySearch and 5 JUnit tests yourself', 75],
+      ['gsoc-t37', 'Break BinarySearch on purpose: predict which tests fail, run, read the report', 30],
+      ['gsoc-t38', 'Add JUnit tests to 3 Java DSA problems you solved in SigmaX this week', 90],
+      ['gsoc-t39', 'Push gradle-junit-practice to your GitHub (all code written by you)', 20],
     ],
   },
   {
     id: 'gsoc-m3',
-    title: 'First floor: start contributing',
-    due: '2027-02-17',
+    title: 'Explore your org like the session demo: JabRef on your Mac',
+    due: '2027-01-10',
     tasks: [
-      ['gsoc-t13', 'Find a good first issue, ask to work on it, reproduce it', 60],
-      ['gsoc-t14', 'Fix the issue and open your first pull request', 150],
-      ['gsoc-t15', 'Act on review comments until the pull request is merged', 60],
-      ['gsoc-t16', 'Review 3 open pull requests to learn the codebase', 60],
-      ['gsoc-t17', 'Community check-in 1: answer a question or join a call', 30],
-      ['gsoc-t18', 'Second contribution: a small fix, docs or tests', 120],
-      ['gsoc-t19', 'Make one contribution in your second org', 150],
-      ['gsoc-t20', 'Community check-in 2: answer a question or join a call', 30],
-      ['gsoc-t21', 'Pick a mid-level issue and agree the approach with maintainers', 60],
-      ['gsoc-t22', 'Solve the mid-level issue and open a pull request', 240],
+      ['gsoc-t45', 'SigmaX GSoC session 1:00:00–1:25:50: live demo of exploring an org (watch at 1.5×)', 20],
+      ['gsoc-t40', 'Fork JabRef, turn off Actions on the fork, clone with submodules, add upstream', 45],
+      ['gsoc-t11', 'Read JabRef’s CONTRIBUTING.md, code of conduct and AI rules', 45],
+      ['gsoc-t41', 'Open JabRef in IntelliJ (JDK 25) and build it with Gradle', 90],
+      ['gsoc-t42', 'Run JabRef from source and run some of its tests', 60],
+      ['gsoc-t43', 'Find where one menu action lives in the code (Claude explains, you take notes)', 60],
     ],
   },
   {
     id: 'gsoc-m4',
-    title: 'Pick your 2027 project',
-    start: '2027-02-18',
-    due: '2027-02-24',
+    title: 'First floor: get to know the JabRef community',
+    due: '2027-01-24',
     tasks: [
-      ['gsoc-t23', 'Check the accepted orgs list (out 18 Feb) and their 2027 ideas', 45],
-      ['gsoc-t24', 'Choose one project idea and ask its mentors your questions', 60],
+      ['gsoc-t10', 'Join JabRef’s forum and chat; introduce yourself as a new contributor', 30],
+      ['gsoc-t09', 'Read JabRef’s GSoC page and its past GSoC projects', 45],
+      ['gsoc-t16', 'Read 3 recently merged JabRef PRs and their review comments', 60],
+      ['gsoc-t13', 'Pick a good first issue, ask to work on it, reproduce it', 60],
+      ['gsoc-t44', 'Understand the code around your issue (Claude explains, you take notes)', 90],
     ],
   },
   {
     id: 'gsoc-m5',
-    title: 'The apartment: proposal and a significant contribution',
+    title: 'First floor: your first JabRef pull requests',
+    due: '2027-02-17',
+    tasks: [
+      ['gsoc-t14', 'Fix your first issue yourself and open a pull request', 150],
+      ['gsoc-t15', 'Act on review comments until it is merged', 60],
+      ['gsoc-t04', 'Sync your fork with upstream; update your branch when main moves', 30],
+      ['gsoc-t18', 'Second contribution: a small fix, docs or tests', 120],
+      ['gsoc-t17', 'Community check-in: answer a question or help a newcomer', 30],
+      ['gsoc-t05', 'GitHub profile: honest READMEs; pin projects you can explain', 45],
+      ['gsoc-t06', 'Write a short bio: skills, projects, links (for the proposal)', 30],
+      ['gsoc-t21', 'Pick a mid-level issue and agree the approach with maintainers', 60],
+      ['gsoc-t22', 'Work on the mid-level issue and open a pull request', 240],
+      ['gsoc-t46', 'SigmaX GSoC session 1:50–2:07: how a selected proposal looks (before you pick your project)', 20],
+    ],
+  },
+  {
+    id: 'gsoc-m6',
+    title: 'Orgs announced 18 Feb: pick your 2027 project',
+    start: '2027-02-18',
+    due: '2027-02-24',
+    tasks: [
+      ['gsoc-t23', 'Check JabRef is on the accepted list (18 Feb); if not, switch to OpenMRS or Jenkins', 45],
+      ['gsoc-t24', 'Choose one JabRef idea and ask its mentors your questions in public', 60],
+    ],
+  },
+  {
+    id: 'gsoc-m7',
+    title: 'The apartment: a significant pull request and your proposal',
     due: GSOC_READY_BY,
     tasks: [
       ['gsoc-t25', 'Significant issue linked to your idea: build it, open a PR', 300],
-      ['gsoc-t26', 'Proposal draft: about you, why this org, your merged PRs', 120],
+      ['gsoc-t26', 'Proposal draft: about you, why JabRef, your merged PRs', 120],
       ['gsoc-t27', 'Proposal draft: project details, approach and mock-ups', 180],
       ['gsoc-t28', 'Proposal draft: week-by-week timeline and time commitment', 90],
-      ['gsoc-t29', 'Get the draft reviewed by a mentor or senior contributor', 45],
+      ['gsoc-t29', 'Share the draft with JabRef mentors and ask for feedback', 45],
       ['gsoc-t30', 'Revise the proposal using the feedback', 90],
       ['gsoc-t31', 'Keep contributing while your proposal is reviewed', 150],
       ['gsoc-t32', 'Final proof-read; export the proposal as a PDF', 45],
     ],
   },
   {
-    id: 'gsoc-m6',
+    id: 'gsoc-m8',
     title: 'Apply early in the window',
     start: GSOC_APPLY_OPENS,
     due: '2027-03-20',
     tasks: [['gsoc-t33', 'Submit your proposal on the GSoC site (closes 30 Mar, 11:30 pm IST)', 30]],
   },
   {
-    id: 'gsoc-m7',
-    title: 'Keep going until results',
+    id: 'gsoc-m9',
+    title: 'April exams: light touch until results',
     start: '2027-03-21',
     due: '2027-04-28',
-    tasks: [['gsoc-t34', 'Keep contributing to your org until results on 29 April', 120]],
+    tasks: [['gsoc-t34', 'Reply to mentors and keep small contributions going until results on 29 Apr', 120]],
   },
 ];
 
@@ -154,38 +193,56 @@ export interface GsocUpgrade {
   track: Track;
   topics: Topic[];
   items: Item[];
+  /** Version 1 tasks the new plan no longer needs (written as deleted). */
+  retired: Item[];
+  /** Completion of the tasks finished on 24 Dec (backfill: no study time is added). */
+  logs: Log[];
   settings: Partial<Settings>;
   addedPerDay: number;
   taskCount: number;
   movedSession: boolean;
+  fromVersion: number;
+}
+
+/** Extra minutes a study day already has for GSoC (0 if you kept your old hours). */
+function addedNow(s: Settings): number {
+  const prev = s.gsocPrevWeekdayMinutes;
+  if (!prev) return 0;
+  const diffs = s.weekdayMinutes.map((m, i) => (m > 0 ? m - (prev[i] ?? 0) : 0)).filter((x) => x > 0);
+  return diffs.length ? Math.min(...diffs) : 0;
 }
 
 /**
- * The records that add the GSoC goal to an existing plan. Nothing you have done is
- * touched: courses, logs and settings stay; the goal is added beside them and the
- * daily hours grow by what the goal needs. Returns null when it is already there.
+ * The records that add (or update) the GSoC goal in an existing plan. Courses, logs
+ * and course progress are never touched. Updating from version 1 keeps every task
+ * you logged work on; the daily time only changes by the difference the new list
+ * needs, and only if you kept the extra time the first version added.
+ * Returns null when this version is already there or you deleted the goal.
  */
 export function planGsocGoal(ds: Dataset, todayDate: ISODate, opts: { addHours?: boolean } = {}): GsocUpgrade | null {
-  if ((ds.settings.gsocVersion ?? 0) >= GSOC_VERSION) return null;
-  const now = Date.now();
+  const fromVersion = ds.settings.gsocVersion ?? 0;
+  if (fromVersion >= GSOC_VERSION) return null;
   const existing = ds.tracks.find((t) => t.id === GSOC_TRACK_ID);
+  if (existing?.deleted && fromVersion > 0) return null;
+  const now = Date.now();
   const liveTracks = ds.tracks.filter((t) => !t.deleted && t.id !== GSOC_TRACK_ID);
+  const keep = existing && !existing.deleted ? existing : undefined;
   const track: Track = {
     id: GSOC_TRACK_ID,
     name: 'GSoC 2027',
     short: 'GSoC',
-    color: GSOC_COLOR,
-    weight: 0,
-    minWeeklyMin: 0,
-    priority: liveTracks.reduce((m, t) => Math.max(m, t.priority), 0) + 1,
+    color: keep?.color ?? GSOC_COLOR,
+    weight: keep?.weight ?? 0,
+    minWeeklyMin: keep?.minWeeklyMin ?? 0,
+    priority: keep?.priority ?? liveTracks.reduce((m, t) => Math.max(m, t.priority), 0) + 1,
     targetDate: null,
-    active: true,
+    active: keep?.active ?? true,
     mastery: { implement: false, practice: false },
     goal: true,
     updatedAt: existing?.updatedAt ?? now,
   };
 
-  const maxTopicOrder = ds.topics.filter((t) => !t.deleted).reduce((m, t) => Math.max(m, t.order), 0);
+  const maxTopicOrder = ds.topics.filter((t) => !t.deleted && t.trackId !== GSOC_TRACK_ID).reduce((m, t) => Math.max(m, t.order), 0);
   const topics: Topic[] = GSOC_MILESTONES.map((m, i) => {
     const prev = ds.topics.find((t) => t.id === m.id);
     return {
@@ -193,7 +250,7 @@ export function planGsocGoal(ds: Dataset, todayDate: ISODate, opts: { addHours?:
       trackId: GSOC_TRACK_ID,
       module: 'GSoC 2027',
       title: m.title,
-      order: prev && !prev.deleted ? prev.order : maxTopicOrder + 1 + i,
+      order: maxTopicOrder + 1 + i,
       problemsTarget: 0,
       startDate: m.start ?? null,
       dueDate: m.due,
@@ -201,32 +258,91 @@ export function planGsocGoal(ds: Dataset, todayDate: ISODate, opts: { addHours?:
     };
   });
 
-  // The SigmaX GSoC recording becomes the goal's first task (80 minutes of
-  // must-watch parts) instead of 2 h 51 min of Java DSA. Its progress is kept.
-  const session = ds.items.find((i) => !i.deleted && i.kind === 'lecture' && isGsocSessionUnit(i.title) && i.trackId !== GSOC_TRACK_ID);
+  const liveLogs = ds.logs.filter((l) => !l.deleted);
+  const logged = new Set(liveLogs.filter((l) => l.itemId).map((l) => l.itemId!));
+  const completed = new Set(liveLogs.filter((l) => l.kind === 'item' && l.complete && l.itemId).map((l) => l.itemId!));
+  const logIds = new Set(ds.logs.map((l) => l.id));
+
+  // The SigmaX GSoC recording is the "watch" task: version 1 may already have moved
+  // it into the goal; otherwise it moves now (its first 35 must-watch minutes, progress kept).
+  const watchInGoal = ds.items.find(
+    (i) => !i.deleted && i.trackId === GSOC_TRACK_ID && (i.id === WATCH_ID || i.title === WATCH_TITLE || i.title === WATCH_TITLE_V1 || !!i.extId?.startsWith('apna:')),
+  );
+  const session = watchInGoal
+    ? undefined
+    : ds.items.find((i) => !i.deleted && i.kind === 'lecture' && isGsocSessionUnit(i.title) && i.trackId !== GSOC_TRACK_ID);
+  // Watched the whole recording already? Then its later must-watch parts are done too.
+  const watchSource = watchInGoal ?? session;
+  const sessionWatched = !!watchSource && completed.has(watchSource.id);
+  const doneIds = sessionWatched ? [...GSOC_DONE_IDS, ...GSOC_SESSION_PART_IDS] : GSOC_DONE_IDS;
   const items: Item[] = [];
   let order = 0;
   const minutesByMilestone = new Map<string, number>();
   for (const m of GSOC_MILESTONES) {
     for (const [id, title, minutes] of m.tasks) {
       order++;
-      minutesByMilestone.set(m.id, (minutesByMilestone.get(m.id) ?? 0) + minutes);
-      if (id === WATCH_ID && session) {
-        items.push({ ...session, trackId: GSOC_TRACK_ID, topicId: m.id, kind: 'task', title, order, durationMin: minutes });
-        continue;
+      let item: Item;
+      if (id === WATCH_ID && (watchInGoal || session)) {
+        item = { ...(watchInGoal ?? session)!, trackId: GSOC_TRACK_ID, topicId: m.id, kind: 'task', title, order, durationMin: minutes };
+      } else {
+        const prev = ds.items.find((x) => x.id === id);
+        if (prev?.deleted) continue; // you deleted this task: leave it deleted
+        item = { id, trackId: GSOC_TRACK_ID, topicId: m.id, kind: 'task', title, order, durationMin: minutes, updatedAt: prev?.updatedAt ?? now };
+        if (prev?.extId) item.extId = prev.extId;
       }
-      const prev = ds.items.find((x) => x.id === id);
-      items.push({ id, trackId: GSOC_TRACK_ID, topicId: m.id, kind: 'task', title, order, durationMin: minutes, updatedAt: prev?.updatedAt ?? now });
+      items.push(item);
+      const done = completed.has(item.id) || doneIds.includes(item.id);
+      if (!done) minutesByMilestone.set(m.id, (minutesByMilestone.get(m.id) ?? 0) + minutes);
     }
   }
 
-  const addedPerDay = opts.addHours === false ? 0 : minutesPerDayNeeded(ds.settings, todayDate, minutesByMilestone);
-  const settings: Partial<Settings> = { gsocVersion: GSOC_VERSION, gsocNoticeSeen: false };
-  if (addedPerDay > 0) {
-    settings.gsocPrevWeekdayMinutes = [...ds.settings.weekdayMinutes];
-    settings.weekdayMinutes = ds.settings.weekdayMinutes.map((m) => (m > 0 ? m + addedPerDay : 0));
+  const logs: Log[] = [];
+  for (const id of doneIds) {
+    const it = items.find((i) => i.id === id);
+    const logId = `gsoc-done-${id}`;
+    if (!it || completed.has(id) || logIds.has(logId)) continue;
+    const part = GSOC_SESSION_PART_IDS.includes(id);
+    logs.push({
+      id: logId,
+      createdAt: now,
+      updatedAt: now,
+      date: GSOC_DONE_ON,
+      kind: 'item',
+      trackId: GSOC_TRACK_ID,
+      itemId: id,
+      topicId: it.topicId,
+      progressMin: it.durationMin,
+      complete: true,
+      minutesSpent: 0,
+      backfill: true,
+      notes: part ? 'You already watched the whole SigmaX GSoC session' : 'Done on 24 Dec 2026 in the setup session',
+    });
   }
-  return { track, topics, items, settings, addedPerDay, taskCount: items.length, movedSession: !!session };
+
+  const retired = ds.items
+    .filter((i) => !i.deleted && i.trackId === GSOC_TRACK_ID && GSOC_RETIRED_IDS.includes(i.id) && !logged.has(i.id))
+    .map((i) => ({ ...i, deleted: true }));
+
+  // Daily time: a new plan adds what the goal's busiest stretch needs. Updating from
+  // version 1 only shifts the extra time by the difference, and leaves it alone if
+  // you chose to keep your old hours.
+  const s = ds.settings;
+  const needed = minutesPerDayNeeded(s, todayDate, minutesByMilestone);
+  const settings: Partial<Settings> = { gsocVersion: GSOC_VERSION, gsocNoticeSeen: false };
+  let addedPerDay = 0;
+  if (opts.addHours !== false) {
+    if (fromVersion === 0 && needed > 0) {
+      addedPerDay = needed;
+      settings.gsocPrevWeekdayMinutes = [...s.weekdayMinutes];
+      settings.weekdayMinutes = s.weekdayMinutes.map((m) => (m > 0 ? m + needed : 0));
+    } else if (fromVersion > 0 && s.gsocPrevWeekdayMinutes) {
+      const prev = s.gsocPrevWeekdayMinutes;
+      const delta = needed - addedNow(s);
+      addedPerDay = needed;
+      if (delta !== 0) settings.weekdayMinutes = s.weekdayMinutes.map((m, i) => (m > 0 ? Math.max(prev[i] ?? 0, m + delta) : 0));
+    }
+  }
+  return { track, topics, items, retired, logs, settings, addedPerDay, taskCount: items.length, movedSession: !!session, fromVersion };
 }
 
 /** Days until the application form opens (negative once it has). */

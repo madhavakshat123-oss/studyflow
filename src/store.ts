@@ -347,7 +347,11 @@ export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) 
 }
 
 // ---------- GSoC 2027 goal ----------
-/** Add the GSoC goal beside your courses once. Progress, courses and logs are untouched. */
+/**
+ * Add the GSoC goal beside your courses, or update it to the newest task list.
+ * Course progress, courses and your logs are untouched; the only logs added tick
+ * off the setup tasks finished on 24 Dec (no study time is counted for them).
+ */
 export async function ensureGsocGoal(): Promise<boolean> {
   const ds = await loadDataset();
   if (!ds || !ds.settings.onboarded) return false;
@@ -356,7 +360,8 @@ export async function ensureGsocGoal(): Promise<boolean> {
   if (!plan) return false;
   await putRecords('tracks', [plan.track]);
   await putRecords('topics', plan.topics);
-  await putRecords('items', plan.items);
+  await putRecords('items', [...plan.items, ...plan.retired]);
+  await putRecords('logs', plan.logs);
   await saveSettings(plan.settings);
   return true;
 }

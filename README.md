@@ -75,19 +75,21 @@ The widget reads a read-only summary with a random token. To revoke the token, t
 
 ## GSoC 2027 sub-goal
 
-Your SigmaX courses stay the main goal. GSoC 2027 sits beside them as a goal of 35 tasks in 7 milestones, based on the SigmaX GSoC mentorship session and the official 2027 dates:
+Your SigmaX courses stay the main goal. GSoC 2027 sits beside them as a goal of 43 tasks in 9 milestones: Java first, with JabRef as the organisation (OpenMRS or Jenkins if JabRef isn't accepted on 18 Feb). The milestones follow the SigmaX GSoC mentorship session, and each of its must-watch parts sits right before the step it explains.
 
-| Milestone | Window |
-| --- | --- |
-| Foundations: Git, GitHub and the GSoC rules | now – 10 Jan |
-| Choose your organisations | – 24 Jan |
-| First floor: start contributing | – 17 Feb |
-| Pick your 2027 project | 18 – 24 Feb (accepted orgs are announced 18 Feb) |
-| The apartment: proposal and a significant contribution | – 14 Mar |
-| Apply early in the window | 15 – 20 Mar (applications close 30 Mar, 11:30 pm IST) |
-| Keep going until results | 21 Mar – 28 Apr (results 29 Apr) |
+| Milestone | Window | From the SigmaX session |
+| --- | --- | --- |
+| How to prepare: Mac set up, Git practised, org chosen | – 31 Dec | How to prepare + The PLAN (32:00–52:50, 2:09–2:14, 2:30–2:39) |
+| How to prepare: Gradle and JUnit with your SigmaX DSA code | – 31 Dec | "Be strong in one language" |
+| Explore your org like the session demo: JabRef on your Mac | – 10 Jan | Live demo of exploring an org (1:00:00–1:25:50) |
+| First floor: get to know the JabRef community | – 24 Jan | "First floor" (Dec–Jan): join the community |
+| First floor: your first JabRef pull requests | – 17 Feb | Steady small fixes, then a mid-level issue; a selected proposal (1:50–2:07) |
+| Orgs announced 18 Feb: pick your 2027 project | 18 – 24 Feb | Keep contributing until orgs are announced |
+| The apartment: a significant pull request and your proposal | – 14 Mar | "The apartment" (Feb–Mar) |
+| Apply early in the window | 15 – 20 Mar (applications close 30 Mar, 11:30 pm IST) | |
+| April exams: light touch until results | 21 Mar – 28 Apr (results 29 Apr) | |
 
-Everything the application needs is due 14 Mar, the day before the form opens. The goal is added once, on top of your existing plan: no course, lecture or log changes. Daily time grows by what the goal's busiest stretch needs (45 minutes a study day for the default list), so course finish dates stay where they were; **Keep my old hours** on Today undoes that. Ticking a GSoC task asks for no rating and creates no revisions. Change a milestone's dates or a task's minutes in Courses → GSoC 2027; pause the goal with its switch in Settings → Course allocation. The SigmaX GSoC recording becomes the first task (its 80 must-watch minutes) instead of 2 h 51 min of Java DSA.
+Everything the application needs is due 14 Mar, the day before the form opens. The tasks finished in the 24 Dec setup session (tools installed, Git practised, first pull request merged, org chosen) are ticked when the plan arrives, with no study time counted. Daily time grows by what the goal's busiest stretch needs (45 minutes a study day), so course finish dates stay where they were; **Keep my old hours** on Today undoes that. Updating from the first version of the plan keeps any task you logged work on and doesn't add time again. Ticking a GSoC task asks for no rating and creates no revisions. Change a milestone's dates or a task's minutes in Courses → GSoC 2027; pause the goal with its switch in Settings → Course allocation. The SigmaX GSoC recording becomes the first watch task (its first 35 must-watch minutes) instead of 2 h 51 min of Java DSA; if you already watched all of it, its two later parts are ticked too.
 
 ## Update from Apna College (recommended)
 

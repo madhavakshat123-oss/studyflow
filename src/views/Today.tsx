@@ -6,7 +6,7 @@ import { consistency, minutesByTrackInRange, totalMinutes } from '../engine/anal
 import type { Log, Topic } from '../engine/types';
 import { useApp } from '../state';
 import { dismissGsocNotice, keepOldGsocHours, toggleRestDate, undoLogs } from '../store';
-import { GSOC_APPLY_CLOSES, GSOC_APPLY_OPENS, GSOC_READY_BY, GSOC_TRACK_ID, daysToApply } from '../engine/gsoc';
+import { GSOC_APPLY_CLOSES, GSOC_APPLY_OPENS, GSOC_ORG, GSOC_READY_BY, GSOC_TRACK_ID, daysToApply } from '../engine/gsoc';
 import { Bar, Icon, Ring, Stat } from '../ui/components';
 import { ReflectionSheet, TaskRow } from './TaskRow';
 import type { Route } from '../App';
@@ -244,14 +244,16 @@ function GsocNotice() {
   if (!track || !s.gsocVersion || s.gsocNoticeSeen) return null;
   const tasks = (d.itemsByTrack.get(GSOC_TRACK_ID) ?? []).length;
   const milestones = (d.topicsByTrack.get(GSOC_TRACK_ID) ?? []).length;
+  const done = d.tracks.get(GSOC_TRACK_ID)?.itemsDone ?? 0;
   const prev = s.gsocPrevWeekdayMinutes;
   const wk = (xs: number[]) => xs[1] || xs.find((x) => x > 0) || 0;
   const we = (xs: number[]) => xs[6] || xs[0] || 0;
   return (
     <div className="card" style={{ marginBottom: 12, borderLeft: `4px solid ${track.color}` }}>
-      <h3 style={{ marginTop: 0 }}>GSoC 2027 is now part of your plan</h3>
+      <h3 style={{ marginTop: 0 }}>GSoC 2027: your {GSOC_ORG} plan</h3>
       <p className="small muted" style={{ marginTop: 4 }}>
-        {tasks} tasks in {milestones} milestones from the SigmaX GSoC session, paced so your proposal is ready by {fmtShort(GSOC_READY_BY)} (applications open {fmtShort(GSOC_APPLY_OPENS)}). Your courses and progress are unchanged.
+        {tasks} tasks in {milestones} milestones, in the order of the SigmaX GSoC session (each must-watch part sits right before the step it explains): Gradle and JUnit with your SigmaX DSA code this week, {GSOC_ORG} running on your Mac by {fmtShort('2027-01-10')}, first pull requests by {fmtShort('2027-02-17')}, proposal ready by {fmtShort(GSOC_READY_BY)} (applications open {fmtShort(GSOC_APPLY_OPENS)}).
+        {done > 0 ? ` ${done} task${done === 1 ? '' : 's'} already done are ticked.` : ''} SigmaX stays first: your courses and progress are unchanged.
       </p>
       {prev && (
         <p className="small" style={{ marginTop: 4 }}>

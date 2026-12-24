@@ -429,12 +429,14 @@ export function schedule(
           if (notYet(task, date) || !task.due) break;
           const room = Math.min(cap - used, budget - dlUsed + st.minChunkMin);
           let chunk = Math.min(task.remaining, want, room);
-          if (chunk < task.remaining) {
-            if (task.remaining - chunk < st.minChunkMin && task.remaining <= room) chunk = task.remaining; // don't leave a crumb
-            else if (chunk < st.minChunkMin) {
-              if (Math.min(task.remaining, st.minChunkMin) > room) break;
-              chunk = Math.min(task.remaining, st.minChunkMin);
-            }
+          if (chunk < task.remaining && task.remaining - chunk < st.minChunkMin) {
+            // Never leave a crumb: take the rest if it fits, otherwise leave a real piece for later.
+            chunk = task.remaining <= room ? task.remaining : task.remaining - st.minChunkMin;
+          }
+          if (chunk < task.remaining && chunk < st.minChunkMin) {
+            // Too small to split well here: start it on a day with room for a real piece.
+            if (task.remaining < 2 * st.minChunkMin || st.minChunkMin > room) break;
+            chunk = st.minChunkMin;
           }
           if (chunk <= 0) break;
           const pace = fmtMinutes(Math.ceil(p.rate));
