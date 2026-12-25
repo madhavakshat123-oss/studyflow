@@ -173,6 +173,12 @@ export async function undoLogs(ids: string[]) {
   await putRecords('logs', rows.map((r) => ({ ...r, deleted: true })));
 }
 
+/** Bring back logs removed earlier (undo of an import that un-ticked lectures). */
+export async function restoreLogs(ids: string[]) {
+  const rows = (await db.logs.bulkGet(ids)).filter(Boolean) as Log[];
+  await putRecords('logs', rows.map((r) => ({ ...r, deleted: false })));
+}
+
 export async function undoLog(id: string) {
   const cur = await db.logs.get(id);
   if (cur) await putRecords('logs', [{ ...cur, deleted: true }]);
@@ -361,6 +367,7 @@ export async function importBackup(text: string) {
 export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) {
   await putRecords('topics', plan.topics);
   await putRecords('items', plan.items);
+  if (plan.undo.length) await undoLogs(plan.undo);
   const ids = await addLogs(plan.logs);
   const { APNA_DEFAULTS_VERSION } = await import('./engine/apna');
   await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now(), apnaDefaultsVersion: APNA_DEFAULTS_VERSION });

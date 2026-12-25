@@ -1,7 +1,7 @@
 import { EXTRA_SESSION } from './scheduler';
 import { isGsocSessionUnit } from './gsoc';
-import { toISO } from './dates';
-import type { Derived } from './derive';
+import { addDays, toISO } from './dates';
+import { nextRevision, type Derived } from './derive';
 import type { Dataset, ISODate, Item, ItemKind, Log, Topic } from './types';
 
 /*
@@ -146,12 +146,18 @@ export interface TrackSummary {
   minutesLogged: number;
   /** Syllabus-first course: earlier lectures counted as done because you're past them. */
   caughtUp?: number;
+  /** Syllabus-first course: lectures ticked in StudyFlow that Apna College hasn't marked done (un-ticked). */
+  undone?: number;
+  /** Finished topics you re-watched on Apna College, counted as revised. */
+  revised?: number;
 }
 
 export interface ImportPlan {
   topics: Topic[];
   items: Item[];
   logs: Omit<Log, 'id' | 'createdAt' | 'updatedAt'>[];
+  /** Ids of existing logs to remove (lectures Apna College says you haven't done). */
+  undo: string[];
   mapping: Record<string, string>;
   since: ISODate;
   perTrack: Record<string, TrackSummary>;
@@ -190,7 +196,10 @@ export function planImport(
   // Syllabus-first courses continue from your furthest finished lecture: anything
   // before it that isn't marked done (skipped, or watched elsewhere) counts as done.
   const syllabusFirst = new Set(ds.tracks.filter((t) => !t.deleted && t.syllabusFirst).map((t) => t.id));
-  const path = new Map<string, { item: Item; topicId: string; done: boolean }[]>();
+  const path = new Map<string, { item: Item; topicId: string; done: boolean; apnaDone: boolean }[]>();
+  // Every imported topic with its lectures, to spot topics you re-watched after finishing them.
+  const sectionsSeen: { trackId: string; topicId: string; units: { item: Item; u: ApnaUnit }[] }[] = [];
+  const newDoneOn = new Map<string, ISODate>(); // item id -> completion date logged by this import
 
   for (const course of snap.courses) {
     for (const section of course.sections) {
@@ -221,6 +230,8 @@ export function planImport(
         outTopics.push(topic);
       }
 
+      const seen = { trackId, topicId: topic.id, units: [] as { item: Item; u: ApnaUnit }[] };
+      sectionsSeen.push(seen);
       for (const u of studyUnits) {
         const kind = unitKind(u.type)!;
         let duration = u.durationSec > 0 ? Math.max(1, Math.round(u.durationSec / 60)) : kind === 'problem' ? problemMin : lectureMin;
@@ -271,15 +282,17 @@ export function planImport(
         }
 
         const done = existing ? d.items.get(existing.id)?.done : false;
+        if (kind === 'lecture') seen.units.push({ item, u });
         if (syllabusFirst.has(trackId) && !EXTRA_SESSION.test(`${section.title} ${u.title}`)) {
           const list = path.get(trackId) ?? [];
-          list.push({ item, topicId: topic.id, done: !!done || unitDone(u) });
+          list.push({ item, topicId: topic.id, done: !!done || unitDone(u), apnaDone: unitDone(u) });
           path.set(trackId, list);
         }
         if (unitDone(u) && !done) {
           let when = u.latestAt > 0 ? toISO(new Date(u.latestAt * 1000)) : todayDate;
           if (when > todayDate) when = todayDate;
           const remaining = existing ? (d.items.get(existing.id)?.remaining ?? item.durationMin) : item.durationMin;
+          newDoneOn.set(item.id, when < since ? since : when);
           if (when < since) {
             logs.push({ date: since, kind: 'item', trackId, itemId: item.id, topicId: topic.id, progressMin: remaining, complete: true, minutesSpent: 0, backfill: true });
             sum(trackId).doneBefore++;
@@ -294,18 +307,74 @@ export function planImport(
     }
   }
 
+  // Apna College decides where you are in a syllabus-first course: lectures before your
+  // furthest finished one there count as done, and lectures after it that StudyFlow has
+  // ticked but Apna hasn't are un-ticked, so the plan continues exactly where you left off.
+  const undo: string[] = [];
+  const itemLogs = new Map<string, string[]>();
+  for (const l of ds.logs) if (!l.deleted && l.kind === 'item' && l.itemId) itemLogs.set(l.itemId, [...(itemLogs.get(l.itemId) ?? []), l.id]);
+  const undoneItems = new Set<string>();
   for (const [trackId, list] of path) {
     let furthest = -1;
     list.forEach((x, i) => {
-      if (x.done) furthest = i;
+      if (x.apnaDone) furthest = i;
     });
+    if (furthest < 0) continue; // nothing finished on Apna College yet: leave StudyFlow as it is
     for (let i = 0; i < furthest; i++) {
       const x = list[i];
       if (x.done) continue;
       const remaining = d.items.get(x.item.id)?.remaining ?? x.item.durationMin;
       logs.push({ date: since, kind: 'item', trackId, itemId: x.item.id, topicId: x.topicId, progressMin: remaining, complete: true, minutesSpent: 0, backfill: true, notes: 'Before your latest lecture' });
+      newDoneOn.set(x.item.id, since);
       sum(trackId).caughtUp = (sum(trackId).caughtUp ?? 0) + 1;
     }
+    for (let i = furthest + 1; i < list.length; i++) {
+      const x = list[i];
+      if (x.apnaDone) continue;
+      const ids = itemLogs.get(x.item.id) ?? [];
+      if (!ids.length) continue;
+      undo.push(...ids);
+      undoneItems.add(x.item.id);
+      if (d.items.get(x.item.id)?.done) sum(trackId).undone = (sum(trackId).undone ?? 0) + 1;
+    }
+  }
+
+  // Re-watching lectures of a topic you have finished counts as revising it, on the day
+  // of your latest activity there (Apna College only keeps the latest one per lecture).
+  // In a syllabus-first course the 30-day review stays for the final revision, and a
+  // review that isn't due yet is not used up early: those re-watches count as a quick
+  // extra review instead, so the planner doesn't ask you to recap what you just watched.
+  const revisedOnDay = new Map<string, ISODate>();
+  for (const l of ds.logs) if (!l.deleted && l.kind === 'revision' && l.topicId && l.date > (revisedOnDay.get(l.topicId) ?? '')) revisedOnDay.set(l.topicId, l.date);
+  for (const sec of sectionsSeen) {
+    if (!sec.units.length || goalTracks.has(sec.trackId)) continue;
+    let rewatched = '';
+    let finished = '';
+    let allDone = true;
+    for (const { item, u } of sec.units) {
+      const on = undoneItems.has(item.id) ? undefined : (d.items.get(item.id)?.completedOn ?? newDoneOn.get(item.id));
+      if (!on) {
+        allDone = false;
+        break;
+      }
+      if (on > finished) finished = on;
+      const day = u.latestAt > 0 ? toISO(new Date(u.latestAt * 1000)) : '';
+      if (day > on && day > rewatched) rewatched = day;
+    }
+    if (!allDone || !rewatched || rewatched < since || rewatched > todayDate) continue;
+    if ((revisedOnDay.get(sec.topicId) ?? '') >= rewatched) continue;
+    const ts = d.topics.get(sec.topicId);
+    if (!ts) continue;
+    const sf = syllabusFirst.has(sec.trackId);
+    // A topic this import finishes has no revision chain yet: start it as the planner would.
+    const next = ts.watched ? ts.next : nextRevision(finished, finished <= since, ts.revisionsDone, ts.weak, sf);
+    if (!next) continue; // every revision of this topic is already done
+    let stage = next.stage === 'D0' ? 'D1' : next.stage;
+    const early = next.due > addDays(rewatched, 3);
+    if ((sf && stage === 'D30') || (early && !(sf && stage === 'D7'))) stage = 'D1';
+    if (stage === 'D1' && ts.revisionsDone.D1) continue;
+    logs.push({ date: rewatched, kind: 'revision', trackId: sec.trackId, topicId: sec.topicId, stage, minutesSpent: 0, notes: 'Re-watched on Apna College' });
+    sum(sec.trackId).revised = (sum(sec.trackId).revised ?? 0) + 1;
   }
 
   // Lectures you added by hand go after the imported ones in each course.
@@ -316,7 +385,7 @@ export function planImport(
     });
   }
 
-  return { topics: outTopics, items: outItems, logs, mapping: fullMapping, since, perTrack, noDuration, skippedUnits };
+  return { topics: outTopics, items: outItems, logs, undo, mapping: fullMapping, since, perTrack, noDuration, skippedUnits };
 }
 
 /** Current bookmark version; the import screen asks you to replace older ones. */

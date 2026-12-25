@@ -520,8 +520,8 @@ export function schedule(
         place(
           { key: taskKey.rev(tp.id, 'D1'), topicId: tp.id, trackId: t.id, stage: 'D1', due: date, title: `Revise ${tp.title}`, order: topicOrder.get(tp.id) ?? 0 },
           m,
-          `Quick recap of a topic you finished recently. While you cover the ${t.short} syllabus you revise a little every day, so you don't forget it; the full revision starts automatically after the last lecture.`,
-          { overdueDays: 0 },
+          `Quick recap of the topic you finished most recently. While you cover the ${t.short} syllabus you revise a little every day, so you don't forget it; the full revision starts automatically after the last lecture.`,
+          { overdueDays: 0, subtitle: 'Quick recap' },
         );
         ownUsed.set(t.id, m);
         revUsed += m;

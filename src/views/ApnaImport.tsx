@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { BOOKMARK_VERSION, bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, migrateMapping, parseSnapshot, planImport, sectionKey, SKIP, unitDone, unitKind, type ApnaSnapshot } from '../engine/apna';
 import { fmtMinutes } from '../engine/dates';
 import { useApp } from '../state';
-import { applyApnaImport, uid, undoLogs } from '../store';
+import { applyApnaImport, restoreLogs, uid, undoLogs } from '../store';
 import { Icon, Sheet, useToast } from '../ui/components';
 
 export function ApnaImport({ onClose }: { onClose: () => void }) {
@@ -53,7 +53,11 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
       const ids = await applyApnaImport(plan);
       const done = Object.values(plan.perTrack).reduce((s, x) => s + x.newlyDone, 0);
       const added = Object.values(plan.perTrack).reduce((s, x) => s + x.newItems, 0);
-      toast(`Updated from Apna College: ${added} new, ${done} newly done · plan rebuilt`, ids.length ? { label: 'Undo ticks', run: () => void undoLogs(ids) } : undefined);
+      const removed = plan.undo;
+      toast(
+        `Updated from Apna College: ${added} new, ${done} newly done · plan rebuilt`,
+        ids.length || removed.length ? { label: 'Undo', run: () => void Promise.all([undoLogs(ids), restoreLogs(removed)]) } : undefined,
+      );
       onClose();
     } finally {
       setBusy(false);
@@ -151,7 +155,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
                   <div className="row-main">
                     <div className="row-title">{t.name}</div>
                     <div className="row-sub">
-                      {[s.newItems && `${s.newItems} new`, s.updatedItems && `${s.updatedItems} updated`, s.doneBefore && `${s.doneBefore} done before StudyFlow`, s.newlyDone && `${s.newlyDone} newly done (${fmtMinutes(s.minutesLogged)})`, s.caughtUp && `${s.caughtUp} earlier lecture${s.caughtUp === 1 ? '' : 's'} counted as done (you're past ${s.caughtUp === 1 ? 'it' : 'them'})`].filter(Boolean).join(' · ') || 'No changes'}
+                      {[s.newItems && `${s.newItems} new`, s.updatedItems && `${s.updatedItems} updated`, s.doneBefore && `${s.doneBefore} done before StudyFlow`, s.newlyDone && `${s.newlyDone} newly done (${fmtMinutes(s.minutesLogged)})`, s.caughtUp && `${s.caughtUp} earlier lecture${s.caughtUp === 1 ? '' : 's'} counted as done (you're past ${s.caughtUp === 1 ? 'it' : 'them'})`, s.undone && `${s.undone} lecture${s.undone === 1 ? '' : 's'} un-ticked (not done on Apna College yet)`, s.revised && `${s.revised} topic${s.revised === 1 ? '' : 's'} counted as revised (you re-watched ${s.revised === 1 ? 'it' : 'them'})`].filter(Boolean).join(' · ') || 'No changes'}
                     </div>
                   </div>
                 </div>
