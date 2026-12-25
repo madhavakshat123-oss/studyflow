@@ -78,6 +78,7 @@ export function nextRevision(
   backfilled: boolean,
   done: Partial<Record<RevisionStage, ISODate>>,
   weak = false,
+  light = false, // syllabus first: one short review about a week later, no same-day or next-day one
 ): NextRevision | undefined {
   if (!watchedOn) return undefined;
   let lastIdx = -1;
@@ -87,10 +88,12 @@ export function nextRevision(
   // Work done before StudyFlow skips the same-day and next-day reviews.
   if (lastIdx === -1) {
     if (backfilled) return { stage: 'D7', due: watchedOn };
+    if (light) return { stage: 'D7', due: addDays(watchedOn, stageGap('D7', weak)) };
     return { stage: 'D0', due: watchedOn };
   }
   if (lastIdx === REVISION_STAGES.length - 1) return undefined;
-  const stage = REVISION_STAGES[lastIdx + 1];
+  let stage = REVISION_STAGES[lastIdx + 1];
+  if (light && stage === 'D1') stage = 'D7';
   const base = done[REVISION_STAGES[lastIdx]]!;
   return { stage, due: addDays(base, stageGap(stage, weak)) };
 }
@@ -187,7 +190,7 @@ export function derive(ds: Dataset): Derived {
       ts.mastered = ts.watched;
       continue;
     }
-    ts.next = nextRevision(ts.watchedOn, ts.backfilled, ts.revisionsDone, ts.weak);
+    ts.next = nextRevision(ts.watchedOn, ts.backfilled, ts.revisionsDone, ts.weak, !!track?.syllabusFirst);
     const steps: boolean[] = [ts.watched, (ts.understood ?? 0) >= 4, !!(ts.revisionsDone.D7 || ts.revisionsDone.D30)];
     if (track?.mastery.implement) steps.push(ts.implemented);
     if (track?.mastery.practice && ts.topic.problemsTarget > 0) steps.push(ts.solvedUnaided >= ts.topic.problemsTarget);

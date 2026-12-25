@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CSV_HEADER, exportCSV, type CsvImportResult } from '../engine/csv';
-import { fmtMinutes, fmtShort } from '../engine/dates';
+import { addDays, fmtMinutes, fmtShort } from '../engine/dates';
 import { STAGE_LABEL, type TopicState } from '../engine/derive';
 import { REVISION_STAGES, type ItemKind, type Topic, type Track } from '../engine/types';
 import { useApp } from '../state';
@@ -18,7 +18,7 @@ import {
   updateItem,
   updateTopic,
 } from '../store';
-import { Bar, download, Icon, Rating, Sheet, Stepper, useToast } from '../ui/components';
+import { Bar, download, Icon, Rating, Sheet, Stepper, Switch, useToast } from '../ui/components';
 import { PracticeSheet } from './TaskRow';
 import { ApnaImport } from './ApnaImport';
 
@@ -249,20 +249,23 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
               </button>
             </div>
           </label>
-          <label className="field">
-            <span>Order</span>
-            <div className="chips" style={{ minHeight: 40, alignItems: 'center' }}>
-              <button className={`chip ${track.syllabusFirst ? 'accent' : ''}`} style={{ border: 0 }} onClick={() => void saveTrack(track.id, { syllabusFirst: !track.syllabusFirst })}>
-                Syllabus first
-              </button>
-            </div>
-          </label>
         </div>
-        {track.syllabusFirst && (
-          <p className="small muted" style={{ marginBottom: 0 }}>
-            Lectures come first. Short revisions of topics you finish now (same day, next day, 7 days) continue. Implement and practice tasks, practice-session recordings, 30-day revisions and revisions of topics done before StudyFlow wait for the final revision, which starts the day the last lecture is done.
-          </p>
-        )}
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--sep)' }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 600 }}>Syllabus first{track.syllabusFirst ? ' · on, automatic' : ''}</div>
+            <div className="small muted" style={{ marginTop: 2 }}>
+              {track.syllabusFirst
+                ? 'Lectures come first, with light revision so you don’t forget: one short review about a week after each topic, at most 10% of a day. When the last lecture is done, this course’s whole share of time switches to the full revision by itself (30-day reviews and topics done before StudyFlow), then implement/practice tasks and practice-session recordings. Nothing to press.'
+                : 'Off: each topic gets same-day, next-day, 7-day and 30-day reviews and its practice right after you watch it.'}
+            </div>
+            {track.syllabusFirst && plan.syllabusDone.get(track.id) && (
+              <div className="small" style={{ marginTop: 4 }}>
+                Last lecture planned {fmtShort(addDays(plan.syllabusDone.get(track.id)!, -1))} · full revision from {fmtShort(plan.syllabusDone.get(track.id)!)}
+              </div>
+            )}
+          </div>
+          <Switch on={!!track.syllabusFirst} label="Syllabus first" onChange={(v) => void saveTrack(track.id, { syllabusFirst: v })} />
+        </div>
         {track.targetDate && eta && (
           <p className="small" style={{ marginBottom: 0, color: eta > track.targetDate ? '#ff6961' : '#30d158' }}>
             {eta > track.targetDate

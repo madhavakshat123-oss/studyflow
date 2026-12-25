@@ -32,7 +32,7 @@ A missed lecture stays first in its course queue and returns at that course's ne
 
 **Mastery:** a topic counts as mastered when you've watched it, rated your understanding at least 4/5 and done the 7-day revision. Depending on the course, you must also have implemented it without help and/or solved its target number of problems unaided. Topics you mark as done from before StudyFlow get 7- and 30-day revisions only, so a big back-fill doesn't block new lectures.
 
-**Syllabus first (Java DSA, on since 25 Dec 2026):** lectures come before everything else in that course. Short revisions of topics you finish now (same day, next day, 7 days) continue. Implement and practice tasks, practice-session recordings, 30-day revisions and revisions of topics done before StudyFlow wait for the final revision, which starts the day the last lecture is done and then runs in syllabus order, a few a day. Switch it off per course in Courses → Order.
+**Syllabus first (Java DSA, automatic):** lectures come before everything else in that course, with light revision so you don't forget: one short review about a week after each topic, using at most 10% of the day (no same-day or next-day reviews). Implement and practice tasks, practice-session recordings, 30-day revisions and revisions of topics done before StudyFlow wait. When the last lecture is done, the course's whole share of the day switches to the full revision by itself, in syllabus order, then its practice. It is switched on automatically; the switch in Courses → Java DSA is only for turning it off.
 
 All of these settings can be changed in the app.
 

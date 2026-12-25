@@ -22,8 +22,10 @@ import { REVISION_STAGES } from './types';
  *      share (weights), with a weekly minimum so every course keeps moving
  *   6. same-day revision for a topic finished that day, inside the tolerance
  * A "syllabus first" course queues its lectures before its mastery tasks and
- * practice-session recordings, and holds its 30-day and pre-StudyFlow revisions
- * until no lecture is left; then they all come due as the final revision.
+ * practice-session recordings. While lectures remain it gets light revision only:
+ * one short review about a week after each topic, at most 10% of a day; its
+ * 30-day and pre-StudyFlow revisions wait. When the last lecture is done its whole
+ * share of time switches to revision (the final revision), then its practice.
  * Simulation continues past the horizon to project completion dates.
  */
 
@@ -65,6 +67,8 @@ export interface ScheduleResult {
   capacityToday: number;
   /** Planned finish day of each milestone (topic with a due date) still open. */
   milestones: Map<string, ISODate | null>;
+  /** Day the final revision starts for each "syllabus first" course with lectures left. */
+  syllabusDone: Map<string, ISODate>;
 }
 
 export const taskKey = {
@@ -233,12 +237,15 @@ export function schedule(
   const syllabusOpen = new Set<string>();
   const finalRevision = new Set<string>(); // revision keys released for the final revision
   const finalKind = (r: { topicId: string; stage: RevisionStage }) => r.stage === 'D30' || !!d.topics.get(r.topicId)?.backfilled;
+  const syllabusDone = new Map<string, ISODate>();
+  const LIGHT_REVISION_SHARE = 0.1;
   const refreshSyllabusOpen = (date?: ISODate) => {
     for (const t of tracks) {
       if (!t.syllabusFirst) continue;
       const open = queues.get(t.id)!.some((x) => x.syllabus);
       if (open) syllabusOpen.add(t.id);
       else if (syllabusOpen.delete(t.id) && date) {
+        syllabusDone.set(t.id, date);
         // The last lecture is done: everything held becomes due now, in syllabus order.
         for (const r of revs) {
           if (r.trackId !== t.id || !finalKind(r)) continue;
@@ -381,7 +388,7 @@ export function schedule(
         const ts = d.topics.get(q.topicId);
         if (left === 0 && ts && !ts.watched) {
           // Continue from any revision already logged, so a ticked revision never comes back.
-          const nx = nextRevision(date, false, ts.revisionsDone, ts.weak);
+          const nx = nextRevision(date, false, ts.revisionsDone, ts.weak, !!trackById.get(q.trackId)?.syllabusFirst);
           if (nx) addRev(q.topicId, nx.stage, nx.due < date ? date : nx.due);
         }
       }
@@ -392,12 +399,17 @@ export function schedule(
       const isFinal = finalRevision.has(r.key);
       const late = isFinal ? 0 : diffDays(date, r.due);
       const when = late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : isFinal ? 'next in the final revision' : 'due today';
-      const final = isFinal ? 'Final revision: every lecture of this course is done, so the revisions held back come now, in syllabus order, a few a day. ' : '';
-      place(r, m, `${reasonPrefix}${final}${STAGE_LABEL[r.stage]} revision, ${when}. Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.`, isFinal ? { overdueDays: 0 } : {});
+      const tr = trackById.get(r.trackId);
+      const final = isFinal ? `Final revision: every ${tr?.short ?? ''} lecture is done, so its time now goes to the revisions held back, in syllabus order. ` : '';
+      const about = tr?.syllabusFirst && syllabusOpen.has(r.trackId)
+        ? `Light revision while you cover the ${tr.short} syllabus: one short review about a week after each topic, at most ${Math.round(LIGHT_REVISION_SHARE * 100)}% of a day, so you don't forget it. The full revision starts automatically after the last lecture.`
+        : 'Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.';
+      place(r, m, `${reasonPrefix}${final}${STAGE_LABEL[r.stage]} revision, ${when}. ${about}`, isFinal ? { overdueDays: 0 } : {});
       revs.splice(revs.indexOf(r), 1);
       const idx = REVISION_STAGES.indexOf(r.stage);
       if (idx < REVISION_STAGES.length - 1) {
-        const next = REVISION_STAGES[idx + 1];
+        let next = REVISION_STAGES[idx + 1];
+        if (tr?.syllabusFirst && next === 'D1') next = 'D7';
         addRev(r.topicId, next, addDays(date, stageGap(next, d.topics.get(r.topicId)?.weak)));
       }
     };
@@ -426,12 +438,31 @@ export function schedule(
     if (cap > 0) {
       const budget = Math.min(cap, Math.max(cap * st.revisionCap, minRev));
       let revUsed = 0;
+      // Syllabus first: light revision while lectures remain; once they're done the
+      // course's whole share of the day goes to its (final) revision.
+      const W = tracks.filter((t) => sharedTrack(t)).reduce((s, t) => s + t.weight, 0) || 1;
+      const ownUsed = new Map<string, number>();
+      const ownBudget = (t: Track) =>
+        syllabusOpen.has(t.id) ? Math.max(Math.floor(cap * LIGHT_REVISION_SHARE), minRev) : Math.max(Math.floor((cap * t.weight) / W), minRev);
       const due = revs
         .filter((r) => r.due <= date && !pinnedLater(r.key, date) && !heldForFinal(r))
         .sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
       for (const r of due) {
         const m = st.revisionMinutes[r.stage];
-        if (used + m > cap || revUsed + m > budget) continue;
+        if (used + m > cap) continue;
+        const tr = trackById.get(r.trackId);
+        if (tr?.syllabusFirst) {
+          const u = ownUsed.get(tr.id) ?? 0;
+          if (u + m > ownBudget(tr)) continue;
+          if (syllabusOpen.has(tr.id) && revUsed + m > budget) continue;
+          placeRevision(r);
+          ownUsed.set(tr.id, u + m);
+          if (syllabusOpen.has(tr.id)) revUsed += m;
+          // Final revision is the course's own work now: it counts toward its weekly share.
+          else plannedWeek.set(tr.id, (plannedWeek.get(tr.id) ?? 0) + m);
+          continue;
+        }
+        if (revUsed + m > budget) continue;
         placeRevision(r);
         revUsed += m;
       }
@@ -619,5 +650,6 @@ export function schedule(
     loggedToday,
     capacityToday: capacityFor(ds, todayDate),
     milestones,
+    syllabusDone,
   };
 }

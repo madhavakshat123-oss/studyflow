@@ -193,7 +193,13 @@ export function Today({ go }: { go: (r: Route) => void }) {
                   </div>
                   <Bar value={st.pct} color={t.color} />
                   <div className="tiny muted" style={{ marginTop: 5 }}>
-                    {st.itemsTotal === 0 ? 'No lectures added yet' : eta ? `Finishes ${fmtShort(eta)}` : plan.etaReason.get(t.id)}
+                    {st.itemsTotal === 0
+                      ? 'No lectures added yet'
+                      : t.syllabusFirst && plan.syllabusDone.get(t.id)
+                        ? `Syllabus done ${fmtShort(addDays(plan.syllabusDone.get(t.id)!, -1))}, then full revision`
+                        : eta
+                          ? `Finishes ${fmtShort(eta)}`
+                          : plan.etaReason.get(t.id)}
                     {t.targetDate && eta && (late > 0 ? <span style={{ color: '#ff6961' }}> · {late}d after target</span> : <span style={{ color: '#30d158' }}> · on track for {fmtShort(t.targetDate)}</span>)}
                   </div>
                 </div>

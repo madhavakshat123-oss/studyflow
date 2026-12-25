@@ -366,13 +366,17 @@ export async function ensureGsocGoal(): Promise<boolean> {
   return true;
 }
 
-/** Switch Java DSA to "syllabus first" once (you asked for it on 25 Dec 2026); the toggle in Courses stays yours. */
+/**
+ * Java DSA runs "syllabus first" automatically (asked for on 25 Dec 2026): lectures
+ * first with light revision, then the full revision. Turned on once here, so it
+ * needs no button; the switch in Courses is only to turn it off later.
+ */
 export async function ensureSyllabusFirst(): Promise<boolean> {
   const s = await db.settings.get('settings');
-  if (!s || s.syllabusFirstSet) return false;
+  if (!s || s.syllabusFirstAuto) return false;
   const java = await db.tracks.get('java-dsa');
-  if (java && !java.deleted && java.syllabusFirst === undefined) await saveTrack('java-dsa', { syllabusFirst: true });
-  await saveSettings({ syllabusFirstSet: true });
+  if (java && !java.deleted && !java.syllabusFirst) await saveTrack('java-dsa', { syllabusFirst: true });
+  await saveSettings({ syllabusFirstSet: true, syllabusFirstAuto: true });
   return true;
 }
 

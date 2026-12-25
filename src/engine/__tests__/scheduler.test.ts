@@ -111,7 +111,7 @@ describe('scheduler guarantees', () => {
   });
 
   it('never plans a revision again after you tick it, even a same-day one done before the topic is finished', () => {
-    const ds = makeDs();
+    const ds = classic(makeDs());
     const topic = ds.topics[0];
     const its = ds.items.filter((i) => i.topicId === topic.id);
     completeItems(ds, its.slice(0, -1), T0);
@@ -185,7 +185,7 @@ describe('scheduler guarantees', () => {
 
 describe('revision and mastery', () => {
   it('runs the D0 → D1 → D7 → D30 chain from actual completion dates', () => {
-    const ds = makeDs();
+    const ds = classic(makeDs());
     const topic = ds.topics[0];
     const its = ds.items.filter((i) => i.topicId === topic.id);
     completeItems(ds, its, T0);
@@ -201,7 +201,7 @@ describe('revision and mastery', () => {
   });
 
   it('schedules a same-day revision when a topic is finished in the plan', () => {
-    const ds = makeDs();
+    const ds = classic(makeDs());
     const r = schedule(ds, derive(ds), T0, { horizonDays: 14 });
     const firstTopic = ds.topics[0];
     const lastItem = ds.items.filter((i) => i.topicId === firstTopic.id).at(-1)!;
@@ -210,7 +210,7 @@ describe('revision and mastery', () => {
   });
 
   it('never drops revisions when many fall due at once; spreads them under the cap', () => {
-    const ds = makeDs({ topicsPerTrack: 15 });
+    const ds = classic(makeDs({ topicsPerTrack: 15 }));
     // 60 topics finished long ago, none revised
     completeItems(ds, ds.items, addDays(T0, -40));
     const r = schedule(ds, derive(ds), T0, { horizonDays: 120 });
@@ -328,7 +328,44 @@ describe('syllabus first (Java DSA)', () => {
     for (const tp of watched) expect(keys).toContain(taskKey.impl(tp.id));
   });
 
-  it('keeps short revisions of new topics but holds 30-day and pre-StudyFlow revisions for the final revision', () => {
+  it('revises lightly while lectures remain: one 7-day review per topic, at most 10% of a day', () => {
+    const ds = makeDs();
+    const java = ds.topics.filter((t) => t.trackId === 'java-dsa');
+    // Finished yesterday with nothing revised yet: no same-day or next-day review, a 7-day one.
+    completeItems(ds, ds.items.filter((i) => i.topicId === java[0].id), addDays(T0, -1));
+    expect(derive(ds).topics.get(java[0].id)!.next).toEqual({ stage: 'D7', due: addDays(T0, 5) });
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
+    const done = r.syllabusDone.get('java-dsa')!;
+    expect(done).toBeTruthy();
+    for (const day of r.days) {
+      if (day.date >= done) break;
+      const revs = day.tasks.filter((t) => t.trackId === 'java-dsa' && t.type === 'revision');
+      expect(revs.every((t) => t.stage === 'D7')).toBe(true);
+      expect(revs.reduce((n, t) => n + t.minutes, 0)).toBeLessThanOrEqual(Math.max(Math.floor(day.capacity * 0.1), ds.settings.revisionMinutes.D30));
+    }
+    // Each finished topic still gets its light review before the syllabus is done.
+    const early = r.days.filter((d) => d.date < done).flatMap((d) => d.tasks).filter((t) => t.type === 'revision' && t.trackId === 'java-dsa');
+    expect(early.some((t) => t.topicId === java[0].id)).toBe(true);
+  });
+
+  it('switches the course time to the full revision by itself when the last lecture is done', () => {
+    const ds = makeDs({ topicsPerTrack: 20 });
+    const java = ds.topics.filter((t) => t.trackId === 'java-dsa');
+    // Many topics done before StudyFlow: their revisions wait for the final revision.
+    for (const tp of java.slice(0, 12)) for (const it of ds.items.filter((i) => i.topicId === tp.id)) log(ds, { date: addDays(T0, -60), kind: 'item', trackId: 'java-dsa', itemId: it.id, complete: true, backfill: true, minutesSpent: 0 });
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
+    const done = r.syllabusDone.get('java-dsa')!;
+    const week = r.days.filter((d) => d.date >= done).slice(0, 7);
+    const shared = ds.tracks.filter((t) => t.active && !t.goal).reduce((n, t) => n + t.weight, 0);
+    const weight = ds.tracks.find((t) => t.id === 'java-dsa')!.weight;
+    const javaRev = (d: (typeof week)[number]) => d.tasks.filter((t) => t.trackId === 'java-dsa' && t.type === 'revision').reduce((n, t) => n + t.minutes, 0);
+    // Up to the course's share of each day now, more than the light 10%.
+    for (const d of week) expect(javaRev(d)).toBeLessThanOrEqual(Math.floor((d.capacity * weight) / shared) + ds.settings.revisionMinutes.D30);
+    expect(week.some((d) => javaRev(d) > Math.floor(d.capacity * 0.1))).toBe(true);
+    expect(week.some((d) => d.tasks.some((t) => t.trackId === 'java-dsa' && /Final revision/.test(t.reason)))).toBe(true);
+  });
+
+  it('holds 30-day and pre-StudyFlow revisions for the final revision', () => {
     const ds = makeDs();
     const java = ds.topics.filter((t) => t.trackId === 'java-dsa');
     // T0 topic was done before StudyFlow; T1 was finished in StudyFlow 40 days ago with D0-D7 done.
@@ -342,7 +379,8 @@ describe('syllabus first (Java DSA)', () => {
     const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
     const keys = javaKeys(r);
     const firstWeek = r.days.slice(0, 7).flatMap((d) => d.tasks.map((t) => t.key));
-    expect(firstWeek).toContain(taskKey.rev(java[2].id, 'D1')); // light revision continues
+    expect(firstWeek).not.toContain(taskKey.rev(java[2].id, 'D1')); // light: no next-day review
+    expect(firstWeek).toContain(taskKey.rev(java[2].id, 'D7')); // one review about a week after the topic
     expect(firstWeek).not.toContain(taskKey.rev(java[0].id, 'D7')); // pre-StudyFlow topic waits
     expect(firstWeek).not.toContain(taskKey.rev(java[1].id, 'D30')); // 30-day review waits
     expect(r.backlog.overdueRevisions).toBe(0); // held revisions are not "overdue"
