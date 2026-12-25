@@ -5,7 +5,7 @@ import { STAGE_LABEL } from '../engine/derive';
 import { buildICS } from '../lib/ics';
 import { scriptableScript } from '../lib/scriptable';
 import { useApp } from '../state';
-import { exportBackup, importBackup, saveSettings, saveTrack, saveWeights, toggleRestDate } from '../store';
+import { exportBackup, importBackup, saveSettings, saveTrack, saveWeights, toggleRestDate, updateNow } from '../store';
 import { getConfig, getSession, getWidgetToken, saveConfig, signIn, signOut, signUp, syncNow, type SyncConfig } from '../sync';
 import { download, Icon, Segmented, Stepper, Switch, useToast } from '../ui/components';
 import { syncLabel, useSyncStatus } from './SyncBadge';
@@ -363,6 +363,18 @@ function Backup() {
     void getMeta<string>('lastBackup').then((v) => setLast(v ?? null));
   }, []);
   return (
+    <>
+    <Section title="App version" note="StudyFlow checks for a new version when it opens, every 30 minutes and when you come back to it. If something looks out of date, tap Update now.">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 16px' }}>
+        <span className="small">
+          Version <b className="num">{__BUILD__}</b>
+        </span>
+        <button className="btn sm" onClick={() => void updateNow()}>
+          Update now
+        </button>
+      </div>
+    </Section>
+
     <Section title="Backup" note="Backups merge on import: a record only replaces yours if it is newer. With sync on, Supabase also keeps every earlier version of each record.">
       <div className="setting-row">
         <span className="small muted">{last ? `Last exported ${new Date(last).toLocaleDateString()}` : 'Not exported yet'}</span>
@@ -401,6 +413,7 @@ function Backup() {
         </div>
       </div>
     </Section>
+    </>
   );
 }
 

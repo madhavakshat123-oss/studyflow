@@ -120,6 +120,7 @@ export interface Settings extends SyncMeta {
   deadlineCap?: number; // max share of a day that deadline-paced goal work may take (default 0.5)
   syllabusFirstSet?: boolean; // "syllabus first" was switched on for Java DSA once
   syllabusFirstAuto?: boolean; // Java DSA set to syllabus first automatically, light revision (26 Dec 2026)
+  replanV1?: boolean; // the one fresh replan of 25 Dec 2026 has run
 }
 
 export interface PlanHistory {

@@ -297,6 +297,27 @@ export async function startFresh(todayDate: string) {
   await putRecords('pins', pins.map((p) => ({ ...p, deleted: true })));
 }
 
+/** One fresh replan (asked for on 25 Dec 2026): forget old "carried over" days and moved tasks. Progress is untouched. */
+export async function ensureReplan(): Promise<boolean> {
+  const s = await db.settings.get('settings');
+  if (!s || !s.onboarded || s.replanV1) return false;
+  await startFresh(today());
+  await saveSettings({ replanV1: true });
+  return true;
+}
+
+/** Load the newest version now: ask the browser for an update, then reload without the cache. */
+export async function updateNow(): Promise<void> {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    if (reg?.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+  } catch {
+    /* offline: just reload */
+  }
+  setTimeout(() => location.reload(), 600);
+}
+
 export async function recordPlanHistory(date: string, taskKeys: string[]) {
   const cur = await db.planHistory.get(date);
   if (cur && !cur.deleted) return;
