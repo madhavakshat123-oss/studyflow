@@ -5,9 +5,13 @@ import { capacityFor } from '../engine/scheduler';
 import { consistency, minutesByTrackInRange, totalMinutes } from '../engine/analytics';
 import type { Log, Topic } from '../engine/types';
 import { useApp } from '../state';
-import { dismissGsocNotice, keepOldGsocHours, toggleRestDate, undoLogs } from '../store';
+import { addCommitment, dismissGsocNotice, keepOldGsocHours, removeCommitment, toggleRestDate, undoLogs } from '../store';
+import { hasStudyData } from '../engine/backup';
+import { ApnaImport } from './ApnaImport';
+import { ImportBackupButton } from './BackupImport';
+import { Sheet, Stepper, useToast } from '../ui/components';
 import { GSOC_APPLY_CLOSES, GSOC_APPLY_OPENS, GSOC_ORG, GSOC_READY_BY, GSOC_TRACK_ID, daysToApply } from '../engine/gsoc';
-import { Bar, Icon, Ring, Stat } from '../ui/components';
+import { Bar, Icon, Stat } from '../ui/components';
 import { ReflectionSheet, TaskRow } from './TaskRow';
 import type { Route } from '../App';
 import { SyncBadge } from './SyncBadge';
@@ -15,10 +19,14 @@ import { SyncBadge } from './SyncBadge';
 export function Today({ go }: { go: (r: Route) => void }) {
   const { ds, d, plan, todayDate } = useApp();
   const [reflect, setReflect] = useState<{ topic: Topic; prompt: string } | null>(null);
+  const [sheet, setSheet] = useState<'busy' | 'apna' | null>(null);
   const day = plan.days[0];
   const target = plan.capacityToday;
   const done = plan.loggedToday;
-  const pct = target ? Math.min(1, done / target) : done > 0 ? 1 : 0;
+  const left = day?.planned ?? 0;
+  const dayTotal = done + left; // today's work: what you've logged plus what's still planned
+  const pct = dayTotal ? Math.min(1, done / dayTotal) : 0;
+  const busyToday = live(ds.commitments).filter((c) => c.date === todayDate);
   const cons = consistency(ds, todayDate);
   const ws = startOfWeek(todayDate, ds.settings.weekStartsOn);
   let weekTarget = 0;
@@ -27,7 +35,8 @@ export function Today({ go }: { go: (r: Route) => void }) {
   const courseStates = [...d.tracks.values()].filter((t) => !t.track.goal);
   const mastered = courseStates.reduce((s, t) => s + t.topicsMastered, 0);
   const topicsTotal = courseStates.reduce((s, t) => s + t.topicsTotal, 0);
-  const hasContent = ds.items.some((i) => !i.deleted);
+  const hasContent = ds.items.some((i) => !i.deleted && !ds.tracks.find((t) => t.id === i.trackId)?.goal);
+  const noData = !hasStudyData(ds.items, ds.logs);
   const todaysLogs = live(ds.logs)
     .filter((l) => l.date === todayDate && !l.backfill)
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -50,38 +59,61 @@ export function Today({ go }: { go: (r: Route) => void }) {
 
       <GsocNotice />
 
-      {!hasContent && (
-        <div className="card" style={{ marginBottom: 12 }}>
-          <h3>Add your course lectures to get a plan</h3>
+      {noData && (
+        <div className="card" style={{ marginBottom: 12, borderLeft: '4px solid var(--accent)' }}>
+          <h3 style={{ marginTop: 0 }}>No data here yet — Import a backup</h3>
           <p className="muted small">
-            StudyFlow never guesses lecture counts. In Courses, tap <b>Update from Apna College</b> to bring in your SigmaX lectures and progress in one go (or add them by hand).
+            Used StudyFlow before? This copy has its own storage: a Safari “Add to Dock” app doesn’t share data with Safari tabs, and re-adding it starts empty. Import your latest backup (Settings → Backup → Export on your old copy), or bring in your lectures and progress from Apna College.
           </p>
-          <button className="btn primary" onClick={() => go('courses')}>
-            <Icon name="courses" size={18} /> Add lectures
-          </button>
+          <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+            <ImportBackupButton label="Import a backup" primary />
+            <button className="btn sm" onClick={() => setSheet('apna')}>
+              <Icon name="download" size={15} /> Update from Apna College
+            </button>
+          </div>
         </div>
       )}
 
-      <div className="card hero">
-        <Ring value={pct} color={pct >= 1 ? 'var(--good)' : 'var(--accent)'}>
-          <div>
-            <div style={{ fontSize: 24, fontWeight: 700 }} className="num">
-              {Math.round(pct * 100)}%
-            </div>
-            <div className="tiny muted">of today</div>
-          </div>
-        </Ring>
-        <div className="hero-stats">
-          <div className="hero-big num">
-            {fmtMinutes(done)} <span className="muted" style={{ fontSize: 17, fontWeight: 500 }}>/ {fmtMinutes(target)}</span>
-          </div>
-          <div className="muted small">
-            {isRest ? 'Rest day' : day && day.tasks.length ? `${day.tasks.length} task${day.tasks.length > 1 ? 's' : ''} left · ${fmtMinutes(day.planned)}` : done > 0 ? 'Plan finished for today' : 'Nothing planned'}
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+          <div className="hero-big num" style={{ fontSize: 22 }}>
+            {isRest ? 'Rest day' : `${fmtMinutes(left)} of ${fmtMinutes(dayTotal)} left today`}
           </div>
           <div className="small" style={{ display: 'flex', alignItems: 'center', gap: 6, color: cons.streak ? '#ff9f0a' : 'var(--text-3)' }}>
             <Icon name="flame" size={16} /> {cons.streak} day streak
           </div>
         </div>
+        <div style={{ margin: '10px 0 6px' }}>
+          <Bar value={pct * 100} color={pct >= 1 ? 'var(--good)' : 'var(--accent)'} height={8} />
+        </div>
+        <div className="muted small">
+          {fmtMinutes(done)} done · {fmtMinutes(target)} study time today{day && day.tasks.length ? ` · ${day.tasks.length} task${day.tasks.length > 1 ? 's' : ''} left` : ''}
+          {busyToday.length > 0 && (
+            <>
+              {' · '}
+              {busyToday.map((c) => (
+                <span key={c.id} className="chip" style={{ marginLeft: 4 }}>
+                  Busy {fmtMinutes(c.minutes)}
+                  {c.label && c.label !== 'Busy' ? ` · ${c.label}` : ''}
+                  <button className="icon-btn" aria-label="Remove busy time" style={{ width: 18, height: 18 }} onClick={() => void removeCommitment(c.id)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </>
+          )}
+        </div>
+        <div className="row-actions" style={{ marginTop: 10 }}>
+          <button className="btn sm" onClick={() => setSheet('busy')}>
+            <Icon name="plus" size={15} /> Busy
+          </button>
+          <button className="btn sm" onClick={() => void toggleRestDate(todayDate)}>
+            {ds.settings.restDates.includes(todayDate) ? 'Study today after all' : 'Rest'}
+          </button>
+        </div>
+        <button className="apna-line" onClick={() => setSheet('apna')}>
+          Apna progress last updated: {ds.settings.apnaLastImport ? fmtWhen(ds.settings.apnaLastImport, todayDate) : 'never'} — <b>Update now</b>
+        </button>
       </div>
 
       <div className="grid grid-4" style={{ marginTop: 12 }}>
@@ -117,7 +149,7 @@ export function Today({ go }: { go: (r: Route) => void }) {
           ) : day && day.tasks.length ? (
             <div className="card flush">
               {day.tasks.map((t) => (
-                <TaskRow key={t.key + t.date} task={t} onAfterDone={(topic, prompt) => setReflect({ topic, prompt })} />
+                <TaskRow key={t.key + t.date} task={t} draggable onAfterDone={(topic, prompt) => setReflect({ topic, prompt })} />
               ))}
             </div>
           ) : (
@@ -154,7 +186,7 @@ export function Today({ go }: { go: (r: Route) => void }) {
                   <span className="track-bar" style={{ background: ds.tracks.find((x) => x.id === t.trackId)?.color, minHeight: 30 }} />
                   <div className="row-main">
                     <div className="row-title">{t.title.replace(/^Revise /, '')}</div>
-                    <div className="row-sub">{STAGE_LABEL[t.stage!]} revision</div>
+                    <div className="row-sub">{t.subtitle}</div>
                   </div>
                   <span className={`chip ${t.overdueDays ? 'bad' : t.date === todayDate ? 'accent' : ''}`}>
                     {relativeDay(t.date, todayDate)}
@@ -196,7 +228,7 @@ export function Today({ go }: { go: (r: Route) => void }) {
                     {st.itemsTotal === 0
                       ? 'No lectures added yet'
                       : t.syllabusFirst && plan.syllabusDone.get(t.id)
-                        ? `Syllabus done ${fmtShort(addDays(plan.syllabusDone.get(t.id)!, -1))}, then full revision`
+                        ? `Syllabus done ${fmtShort(plan.syllabusDone.get(t.id)!)}, then full revision`
                         : eta
                           ? `Finishes ${fmtShort(eta)}`
                           : plan.etaReason.get(t.id)}
@@ -209,7 +241,54 @@ export function Today({ go }: { go: (r: Route) => void }) {
         </div>
       </div>
       {reflect && <ReflectionSheet topic={reflect.topic} prompt={reflect.prompt} onClose={() => setReflect(null)} />}
+      {sheet === 'busy' && <BusySheet onClose={() => setSheet(null)} />}
+      {sheet === 'apna' && <ApnaImport onClose={() => setSheet(null)} />}
     </div>
+  );
+}
+
+/** "today at 7:40 pm", "yesterday at 9:05 am", "Wed 23 Dec at 6:00 pm" */
+function fmtWhen(ms: number, todayDate: string): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const ago = diffDays(todayDate, iso);
+  if (ago === 0) return `today at ${time}`;
+  if (ago === 1) return `yesterday at ${time}`;
+  return `${fmtLong(iso)} at ${time} (${ago} days ago)`;
+}
+
+function BusySheet({ onClose }: { onClose: () => void }) {
+  const { todayDate, plan } = useApp();
+  const toast = useToast();
+  const [minutes, setMinutes] = useState(60);
+  const [label, setLabel] = useState('');
+  return (
+    <Sheet title="Busy today" onClose={onClose}>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Takes time out of today; the plan moves work to later days. Today has {fmtMinutes(plan.capacityToday)}.
+      </p>
+      <label className="field">
+        <span>How long</span>
+        <Stepper value={minutes} min={15} max={720} step={15} onChange={setMinutes} format={fmtMinutes} />
+      </label>
+      <div className="spacer" />
+      <label className="field">
+        <span>What (optional)</span>
+        <input className="input" placeholder="College, family, travel…" value={label} onChange={(e) => setLabel(e.target.value)} />
+      </label>
+      <div className="spacer" />
+      <button
+        className="btn primary block"
+        onClick={async () => {
+          await addCommitment({ date: todayDate, minutes, label: label.trim() || 'Busy' });
+          toast(`Busy ${fmtMinutes(minutes)} today · plan rebuilt`);
+          onClose();
+        }}
+      >
+        Save
+      </button>
+    </Sheet>
   );
 }
 

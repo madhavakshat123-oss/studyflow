@@ -1,4 +1,6 @@
 import { db, type SyncKind, table } from './db';
+import { APNA_DEFAULTS_VERSION, type ImportPlan } from './engine/apna';
+import { BACKUP_KINDS, exportBackupText, hasStudyData, parseBackup, rowsToWrite } from './engine/backup';
 import { importCSV } from './engine/csv';
 import { defaultSettings, defaultTracks } from './engine/defaults';
 import { derive } from './engine/derive';
@@ -251,7 +253,8 @@ export async function markDoneUpTo(item: Item) {
   return list.length;
 }
 
-export async function logRevision(topic: Topic, stage: RevisionStage, minutesSpent: number, understood?: number, date = today()) {
+/** A revision; a quick recap has no stage, so it doesn't move the topic's revision chain. */
+export async function logRevision(topic: Topic, stage: RevisionStage | undefined, minutesSpent: number, understood?: number, date = today()) {
   return addLogs([{ date, kind: 'revision', trackId: topic.trackId, topicId: topic.id, stage, minutesSpent, understood }]);
 }
 
@@ -303,27 +306,6 @@ export async function startFresh(todayDate: string) {
   await putRecords('pins', pins.map((p) => ({ ...p, deleted: true })));
 }
 
-/** One fresh replan (asked for on 25 Dec 2026): forget old "carried over" days and moved tasks. Progress is untouched. */
-export async function ensureReplan(): Promise<boolean> {
-  const s = await db.settings.get('settings');
-  if (!s || !s.onboarded || s.replanV1) return false;
-  await startFresh(today());
-  await saveSettings({ replanV1: true });
-  return true;
-}
-
-/** Load the newest version now: ask the browser for an update, then reload without the cache. */
-export async function updateNow(): Promise<void> {
-  try {
-    const reg = await navigator.serviceWorker?.getRegistration();
-    await reg?.update();
-    if (reg?.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-  } catch {
-    /* offline: just reload */
-  }
-  setTimeout(() => location.reload(), 600);
-}
-
 export async function recordPlanHistory(date: string, taskKeys: string[]) {
   const cur = await db.planHistory.get(date);
   if (cur && !cur.deleted) return;
@@ -333,45 +315,56 @@ export async function recordPlanHistory(date: string, taskKeys: string[]) {
 // ---------- backup ----------
 export async function exportBackup(): Promise<string> {
   const ds = await loadDataset();
-  return JSON.stringify({ app: 'StudyFlow', version: 1, exportedAt: new Date().toISOString(), data: ds }, null, 1);
+  if (!ds) throw new Error('Nothing to back up yet.');
+  return exportBackupText(ds);
 }
 
-/** Merge a backup: a record replaces the local one only if it is newer. */
-export async function importBackup(text: string) {
-  const parsed = JSON.parse(text);
-  if (parsed?.app !== 'StudyFlow' || !parsed.data) throw new Error('This is not a StudyFlow backup file.');
-  const data = parsed.data as Dataset;
+/**
+ * Merge a backup: a record replaces yours only if it is newer. If this app has no
+ * study data yet (a fresh install, or a Safari "Add to Dock" app, which keeps its
+ * own storage), the backup is restored as it is, settings and hours included.
+ */
+export async function importBackup(text: string): Promise<{ changed: number; restored: boolean }> {
+  const b = parseBackup(text);
+  const [items, logs] = await Promise.all([db.items.toArray(), db.logs.toArray()]);
+  const restore = !hasStudyData(items, logs);
   let changed = 0;
-  const merge = async (kind: SyncKind, rows: any[]) => {
-    const fresh: any[] = [];
-    for (const r of rows ?? []) {
-      const key = kind === 'planHistory' ? r.date : r.id;
-      const cur = await table(kind).get(key);
-      if (!cur || (r.updatedAt ?? 0) > (cur.updatedAt ?? 0)) fresh.push(r);
-    }
-    changed += fresh.length;
-    await putRecords(kind, fresh);
-  };
-  await merge('tracks', data.tracks);
-  await merge('topics', data.topics);
-  await merge('items', data.items);
-  await merge('logs', data.logs);
-  await merge('commitments', data.commitments);
-  await merge('pins', data.pins);
-  await merge('settings', [data.settings]);
-  await merge('planHistory', data.planHistory);
-  return changed;
+  for (const kind of BACKUP_KINDS) {
+    const local = new Map((await table(kind).toArray()).map((r: any) => [r.id ?? r.date, r]));
+    const rows = rowsToWrite(local, b.rows[kind], restore);
+    changed += rows.length;
+    await putRecords(kind, rows.map((r) => ({ ...r })));
+  }
+  await ensureGsocGoal().catch(() => false);
+  await ensureSyllabusFirst().catch(() => false);
+  return { changed, restored: restore };
 }
 
 // ---------- Apna College import ----------
-export async function applyApnaImport(plan: import('./engine/apna').ImportPlan) {
-  await putRecords('topics', plan.topics);
-  await putRecords('items', plan.items);
+/**
+ * Save an import. Returns an undo that puts everything back the way it was:
+ * lectures it un-ticked are ticked again, new lectures and logs are removed,
+ * and changed topics, lectures and settings get their old values.
+ */
+export async function applyApnaImport(plan: ImportPlan): Promise<() => Promise<void>> {
+  const before = {
+    topics: (await db.topics.bulkGet(plan.topics.map((t) => t.id))) as (Topic | undefined)[],
+    items: (await db.items.bulkGet(plan.items.map((i) => i.id))) as (Item | undefined)[],
+    settings: (await db.settings.get('settings'))!,
+  };
+  await putRecords('topics', plan.topics.map((t) => ({ ...t })));
+  await putRecords('items', plan.items.map((i) => ({ ...i })));
   if (plan.undo.length) await undoLogs(plan.undo);
   const ids = await addLogs(plan.logs);
-  const { APNA_DEFAULTS_VERSION } = await import('./engine/apna');
   await saveSettings({ apnaMapping: plan.mapping, apnaSince: plan.since, apnaLastImport: Date.now(), apnaDefaultsVersion: APNA_DEFAULTS_VERSION });
-  return ids;
+  return async () => {
+    await undoLogs(ids);
+    if (plan.undo.length) await restoreLogs(plan.undo);
+    await putRecords('topics', plan.topics.map((t, k) => ({ ...(before.topics[k] ?? { ...t, deleted: true }) })));
+    await putRecords('items', plan.items.map((i, k) => ({ ...(before.items[k] ?? { ...i, deleted: true }) })));
+    const s = before.settings;
+    await saveSettings({ apnaMapping: s.apnaMapping, apnaSince: s.apnaSince, apnaLastImport: s.apnaLastImport, apnaDefaultsVersion: s.apnaDefaultsVersion });
+  };
 }
 
 // ---------- GSoC 2027 goal ----------

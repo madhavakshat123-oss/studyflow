@@ -269,3 +269,36 @@ details summary::-webkit-details-marker { display: none; }
 .topic-items .row { padding-left: 28px; }
 .onboard { max-width: 560px; margin: 6vh auto; padding: 0 18px; }
 pre.code { background: #0e0e10; border: 1px solid var(--sep); border-radius: 12px; padding: 12px; overflow: auto; max-height: 220px; font-size: 12px; font-family: var(--mono); color: #d1d1d6; white-space: pre-wrap; word-break: break-all; }
+
+/* Today: when Apna College progress was last brought in */
+.apna-line {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--sep);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.apna-line b {
+  color: var(--accent);
+  font-weight: 600;
+}
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font-size: 14px;
+  font-weight: 600;
+}

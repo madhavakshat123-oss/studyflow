@@ -5,7 +5,9 @@ import { STAGE_LABEL } from '../engine/derive';
 import { buildICS } from '../lib/ics';
 import { scriptableScript } from '../lib/scriptable';
 import { useApp } from '../state';
-import { exportBackup, importBackup, saveSettings, saveTrack, saveWeights, toggleRestDate, updateNow } from '../store';
+import { exportBackup, saveSettings, saveTrack, saveWeights, toggleRestDate } from '../store';
+import { BUILD, checkForUpdate, updateNow, useUpdateStatus } from '../lib/updates';
+import { ImportBackupButton } from './BackupImport';
 import { getConfig, getSession, getWidgetToken, saveConfig, signIn, signOut, signUp, syncNow, type SyncConfig } from '../sync';
 import { download, Icon, Segmented, Stepper, Switch, useToast } from '../ui/components';
 import { syncLabel, useSyncStatus } from './SyncBadge';
@@ -357,23 +359,13 @@ function Reminders() {
 }
 
 function Backup() {
-  const toast = useToast();
   const [last, setLast] = useState<string | null>(null);
   useEffect(() => {
     void getMeta<string>('lastBackup').then((v) => setLast(v ?? null));
   }, []);
   return (
     <>
-    <Section title="App version" note="StudyFlow checks for a new version when it opens, every 30 minutes and when you come back to it. If something looks out of date, tap Update now.">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 16px' }}>
-        <span className="small">
-          Version <b className="num">{__BUILD__}</b>
-        </span>
-        <button className="btn sm" onClick={() => void updateNow()}>
-          Update now
-        </button>
-      </div>
-    </Section>
+    <AppVersion />
 
     <Section title="Backup" note="Backups merge on import: a record only replaces yours if it is newer. With sync on, Supabase also keeps every earlier version of each record.">
       <div className="setting-row">
@@ -392,28 +384,46 @@ function Backup() {
           >
             <Icon name="download" size={15} /> Export
           </button>
-          <label className="btn sm">
-            <Icon name="upload" size={15} /> Import
-            <input
-              type="file"
-              accept="application/json,.json"
-              hidden
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                try {
-                  const n = await importBackup(await f.text());
-                  toast(`Backup merged: ${n} record${n === 1 ? '' : 's'} updated`);
-                } catch (err: any) {
-                  toast(err?.message ?? 'Could not read that file');
-                }
-              }}
-            />
-          </label>
+          <ImportBackupButton />
         </div>
       </div>
     </Section>
     </>
+  );
+}
+
+function AppVersion() {
+  const { status, latest, lastCheck } = useUpdateStatus();
+  const [sha, when] = BUILD.split(' · ');
+  const label: Record<string, string> = {
+    current: 'You have the newest version.',
+    checking: 'Checking for a new version…',
+    ready: `New version ready${latest ? ` (${latest.split(' · ')[0]})` : ''}.`,
+    offline: 'Offline: can’t check for a new version right now.',
+    updating: 'Updating…',
+  };
+  return (
+    <Section title="App version" note="StudyFlow checks for a new version when it opens, every 30 minutes and when you come back to it. Update now loads the newest version right away.">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 16px' }}>
+        <div>
+          <div className="small">
+            Version <b className="num">{sha}</b> · <span className="num">{when}</span>
+          </div>
+          <div className="tiny muted" style={{ marginTop: 2 }}>
+            {label[status]}
+            {lastCheck ? ` Checked ${new Date(lastCheck).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : ''}
+          </div>
+        </div>
+        <div className="row-actions" style={{ flexShrink: 0 }}>
+          <button className="btn sm" disabled={status === 'checking' || status === 'updating'} onClick={() => void checkForUpdate()}>
+            Check
+          </button>
+          <button className={`btn sm${status === 'ready' ? ' primary' : ''}`} disabled={status === 'updating'} onClick={() => void updateNow()}>
+            Update now
+          </button>
+        </div>
+      </div>
+    </Section>
   );
 }
 
@@ -424,8 +434,11 @@ function Install() {
         <p style={{ marginTop: 0 }}>
           <b>iPhone:</b> open StudyFlow in Safari → Share <span className="kbd">⎋</span> → <b>Add to Home Screen</b>.
         </p>
-        <p style={{ marginBottom: 0 }}>
-          <b>Mac:</b> open it in Safari → <b>File → Add to Dock</b> (macOS Sonoma or later). In Chrome: ⋮ → Cast, save and share → Install page as app.
+        <p>
+          <b>Mac:</b> open it in Safari → <b>File → Add to Dock</b> (macOS Sonoma or later).
+        </p>
+        <p className="muted" style={{ marginBottom: 0 }}>
+          A Dock app keeps its <b>own storage</b>, separate from Safari tabs. If you remove it and add it again, the new one starts empty: import your latest backup (or update from Apna College) to bring your data back. Export a backup before you remove it.
         </p>
       </div>
     </Section>

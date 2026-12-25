@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { BOOKMARK_VERSION, bookmarkletURL, DEFAULT_APNA_COURSES, defaultTrackFor, migrateMapping, parseSnapshot, planImport, sectionKey, SKIP, unitDone, unitKind, type ApnaSnapshot } from '../engine/apna';
 import { fmtMinutes } from '../engine/dates';
 import { useApp } from '../state';
-import { applyApnaImport, restoreLogs, uid, undoLogs } from '../store';
+import { applyApnaImport, uid } from '../store';
 import { Icon, Sheet, useToast } from '../ui/components';
 
 export function ApnaImport({ onClose }: { onClose: () => void }) {
@@ -50,14 +50,15 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
     if (!plan) return;
     setBusy(true);
     try {
-      const ids = await applyApnaImport(plan);
-      const done = Object.values(plan.perTrack).reduce((s, x) => s + x.newlyDone, 0);
-      const added = Object.values(plan.perTrack).reduce((s, x) => s + x.newItems, 0);
-      const removed = plan.undo;
-      toast(
-        `Updated from Apna College: ${added} new, ${done} newly done · plan rebuilt`,
-        ids.length || removed.length ? { label: 'Undo', run: () => void Promise.all([undoLogs(ids), restoreLogs(removed)]) } : undefined,
-      );
+      const undo = await applyApnaImport(plan);
+      const total = (k: 'newlyDone' | 'newItems' | 'undone' | 'revised') => Object.values(plan.perTrack).reduce((s, x) => s + x[k], 0);
+      const parts = [`${total('newItems')} new`, `${total('newlyDone')} newly done`];
+      if (total('undone')) parts.push(`${total('undone')} un-ticked`);
+      if (total('revised')) parts.push(`${total('revised')} revised`);
+      toast(`Updated from Apna College: ${parts.join(', ')} · plan rebuilt`, {
+        label: 'Undo',
+        run: () => void undo().then(() => toast('Import undone: everything is back as it was')),
+      });
       onClose();
     } finally {
       setBusy(false);

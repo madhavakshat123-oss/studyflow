@@ -1,35 +1,42 @@
 import { addDays, diffDays, fmtLong, fmtMinutes, fmtShort, startOfWeek, weekday } from './dates';
-import { STAGE_LABEL, type Derived, live, nextRevision, stageGap } from './derive';
+import { type Derived, live } from './derive';
+import { followUp, nextRevision, STAGE_LABEL } from './revisions';
 import type { Dataset, DayPlan, ISODate, PlannedTask, RevisionStage, TaskType, Track } from './types';
 import { REVISION_STAGES } from './types';
 
+export { EXTRA_SESSION } from './derive';
+
 /*
- * Adaptive scheduler.
+ * The planner. Pure: the same records always give the same plan.
  *
- * The plan is rebuilt from current state every time something is logged. A
- * missed task is never copied onto tomorrow: it simply stays first in its
- * course's queue and comes back at that course's next slot.
+ * The plan is rebuilt from the current state every time something changes, so
+ * yesterday's list is never copied forward. A missed task simply stays first in
+ * its course's queue and comes back at that course's next slot.
  *
- * For each day:
- *   1. capacity = minutes for that weekday - commitments (rest day = 0);
- *      today also subtracts minutes already logged today
- *   2. pinned tasks (moved by you) are placed first
- *   3. due revisions, oldest first, up to `revisionCap` of the day
- *   4. deadline work: a milestone with a due date (a goal such as GSoC, or a
- *      course target date) gets the minutes a day that finish it on time,
- *      up to `deadlineCap` of the day
- *   5. course time: each slot goes to the course furthest below its weekly
- *      share (weights), with a weekly minimum so every course keeps moving
- *   6. same-day revision for a topic finished that day, inside the tolerance
- * A "syllabus first" course queues its lectures before its mastery tasks and
- * practice-session recordings. While lectures remain it gets light revision only:
- * one short review about a week after each topic, at most 10% of a day; its
- * 30-day and pre-StudyFlow revisions wait. When the last lecture is done its whole
- * share of time switches to revision (the final revision), then its practice.
- * Simulation continues past the horizon to project completion dates.
+ * Each day, in order:
+ *   1. capacity = weekday minutes - commitments (rest day = 0); today also
+ *      subtracts the minutes already logged today
+ *   2. moved tasks (pins) on their chosen day
+ *   3. due revisions, oldest first, at most `revisionCap` of the day. A
+ *      syllabus-first course still covering lectures gets light revision: due
+ *      7-day reviews within 10% of the day, and on days with none due one short
+ *      review anyway (an earlier topic, pre-StudyFlow first, or a quick recap);
+ *      its 30-day and pre-StudyFlow reviews are held for the final revision
+ *   4. deadline work (goal milestones) paced to finish on time, at most
+ *      `deadlineCap` of the day, never before a milestone's start date
+ *   5. course time: a syllabus-first course gets a lecture every study day and
+ *      up to its share of the day's non-goal time; the rest goes slot by slot to
+ *      the course furthest below its weekly share (with weekly minimums)
+ *   6. same-day revision for topics the plan finishes, inside the overload allowance
+ * The simulation runs on past the horizon to find each course's finish date.
  */
 
-interface QTask {
+/** Share of a day a syllabus-first course may spend on its light revision. */
+export const LIGHT_REVISION_SHARE = 0.1;
+/** A syllabus-first course never revises the same topic again within this many days. */
+export const REVISION_SPACING_DAYS = 3;
+
+interface Work {
   key: string;
   type: TaskType;
   trackId: string;
@@ -38,23 +45,19 @@ interface QTask {
   title: string;
   subtitle: string;
   remaining: number;
-  started: boolean; // part of it was already done
-  start?: ISODate; // not before this day (milestone start)
-  due?: ISODate; // finish by this day (milestone due date or course target)
+  started: boolean;
+  start?: ISODate;
+  due?: ISODate;
   milestone?: string;
-  syllabus?: boolean; // a syllabus lecture of a "syllabus first" course
+  syllabus: boolean;
 }
 
-/** Recordings that practise or revisit the course rather than teach new syllabus. */
-export const EXTRA_SESSION = /\b(practice|revision|doubt)[- ]?sessions?\b|\blive sessions?\b/i;
-
-interface RevTask {
+interface Rev {
   key: string;
   topicId: string;
   trackId: string;
   stage: RevisionStage;
   due: ISODate;
-  title: string;
   order: number;
 }
 
@@ -65,9 +68,9 @@ export interface ScheduleResult {
   backlog: { overdueRevisions: number; carriedTasks: number; carriedMinutes: number };
   loggedToday: number;
   capacityToday: number;
-  /** Planned finish day of each milestone (topic with a due date) still open. */
+  /** Planned finish day of each open milestone (a topic with a due date). */
   milestones: Map<string, ISODate | null>;
-  /** Day the final revision starts for each "syllabus first" course with lectures left. */
+  /** Day of the last syllabus lecture of each syllabus-first course (its full revision starts the next day). */
   syllabusDone: Map<string, ISODate>;
 }
 
@@ -76,10 +79,11 @@ export const taskKey = {
   impl: (topicId: string) => `impl:${topicId}`,
   prac: (topicId: string) => `prac:${topicId}`,
   rev: (topicId: string, stage: RevisionStage) => `rev:${topicId}:${stage}`,
+  recap: (topicId: string) => `recap:${topicId}`,
 };
 
 export function isRestDay(ds: Dataset, date: ISODate): boolean {
-  return ds.settings.restDates.includes(date) || ds.settings.weekdayMinutes[weekday(date)] <= 0;
+  return ds.settings.restDates.includes(date) || (ds.settings.weekdayMinutes[weekday(date)] ?? 0) <= 0;
 }
 
 export function capacityFor(ds: Dataset, date: ISODate): number {
@@ -91,9 +95,9 @@ export function capacityFor(ds: Dataset, date: ISODate): number {
   return Math.max(0, base - busy);
 }
 
-export function minutesLogged(ds: Dataset, date: ISODate): number {
+export function minutesLogged(ds: Dataset, date: ISODate, trackId?: string): number {
   return live(ds.logs)
-    .filter((l) => l.date === date && !l.backfill)
+    .filter((l) => l.date === date && !l.backfill && (!trackId || l.trackId === trackId))
     .reduce((s, l) => s + (l.minutesSpent || 0), 0);
 }
 
@@ -108,232 +112,191 @@ export function isTaskDone(key: string, d: Derived): boolean {
     const idx = REVISION_STAGES.indexOf(stage as RevisionStage);
     return REVISION_STAGES.slice(idx).some((s) => ts.revisionsDone[s]);
   }
-  return true;
+  return true; // quick recaps are never carried over
 }
 
-export function schedule(
-  ds: Dataset,
-  d: Derived,
-  todayDate: ISODate,
-  opts: { maxDays?: number; horizonDays?: number } = {},
-): ScheduleResult {
+export function schedule(ds: Dataset, d: Derived, todayDate: ISODate, opts: { maxDays?: number; horizonDays?: number } = {}): ScheduleResult {
   const st = ds.settings;
   const horizon = opts.horizonDays ?? st.horizonDays;
   const maxDays = opts.maxDays ?? 730;
+  const minChunk = st.minChunkMin;
   const tracks = d.activeTracks;
   const trackById = new Map(tracks.map((t) => [t.id, t]));
+  const shared = (t: Track) => !(t.goal && t.weight <= 0);
+  const sharedWeight = tracks.filter(shared).reduce((s, t) => s + t.weight, 0) || 1;
+  const recapMin = st.revisionMinutes.D0;
+  const minRev = Math.min(...REVISION_STAGES.map((s) => st.revisionMinutes[s]));
+  const deadlineCap = st.deadlineCap ?? 0.5;
 
-  // ---------- pins (only future-facing pins count) ----------
+  // ---------- moved tasks ----------
   const pinDate = new Map<string, ISODate>();
   for (const p of live(ds.pins)) if (p.date >= todayDate) pinDate.set(p.taskKey, p.date);
-  const pinnedLater = (key: string, date: ISODate) => {
-    const pd = pinDate.get(key);
-    return pd !== undefined && pd > date;
-  };
+  const pinnedLater = (key: string, date: ISODate) => (pinDate.get(key) ?? '') > date;
 
-  // ---------- carried-over detection from plan history ----------
+  // ---------- "carried over" labels ----------
   const firstPlanned = new Map<string, ISODate>();
-  for (const h of [...ds.planHistory].sort((a, b) => (a.date < b.date ? -1 : 1))) {
+  for (const h of [...live(ds.planHistory)].sort((a, b) => (a.date < b.date ? -1 : 1))) {
     if (h.date >= todayDate) continue;
     for (const k of h.taskKeys) if (!firstPlanned.has(k)) firstPlanned.set(k, h.date);
   }
   let carriedTasks = 0;
   let carriedMinutes = 0;
+  for (const key of firstPlanned.keys()) {
+    if (isTaskDone(key, d)) continue;
+    carriedTasks++;
+    const [kind, id] = key.split(':');
+    if (kind === 'item') carriedMinutes += d.items.get(id)?.remaining ?? 0;
+  }
 
-  // ---------- build queues ----------
-  const queues = new Map<string, QTask[]>();
-  const topicPending = new Map<string, number>();
+  // ---------- topic order (syllabus order) ----------
   const topicOrder = new Map<string, number>();
-  let orderCounter = 0;
+  let n = 0;
+  for (const t of tracks) for (const tp of d.topicsByTrack.get(t.id) ?? []) topicOrder.set(tp.id, n++);
 
-  const timing = (track: Track, topicId?: string): Pick<QTask, 'start' | 'due' | 'milestone'> => {
+  const timing = (track: Track, topicId?: string) => {
     const tp = topicId ? d.topics.get(topicId)?.topic : undefined;
     const due = tp?.dueDate || track.targetDate || undefined;
     return { start: tp?.startDate || undefined, due, milestone: tp?.dueDate ? tp.title : due ? track.name : undefined };
   };
 
-  const masteryTasks = (topicId: string): QTask[] => {
+  const masteryWork = (topicId: string): Work[] => {
     const ts = d.topics.get(topicId);
     const track = ts && trackById.get(ts.topic.trackId);
-    if (!ts || !track) return [];
-    const out: QTask[] = [];
+    if (!ts || !track || track.goal) return [];
+    const out: Work[] = [];
     if (track.mastery.implement && !ts.implemented) {
-      out.push({
-        key: taskKey.impl(topicId),
-        type: 'implement',
-        trackId: track.id,
-        topicId,
-        title: `Implement ${ts.topic.title} yourself`,
-        subtitle: 'From memory, no reference code',
-        remaining: st.implementMinutes,
-        started: false,
-        ...timing(track, topicId),
-      });
+      out.push({ key: taskKey.impl(topicId), type: 'implement', trackId: track.id, topicId, title: `Implement ${ts.topic.title} yourself`, subtitle: 'From memory, no reference code', remaining: st.implementMinutes, started: false, syllabus: false, ...timing(track, topicId) });
     }
     const need = ts.topic.problemsTarget - ts.solvedUnaided;
     if (track.mastery.practice && ts.topic.problemsTarget > 0 && need > 0) {
-      out.push({
-        key: taskKey.prac(topicId),
-        type: 'practice',
-        trackId: track.id,
-        topicId,
-        title: `Practice ${ts.topic.title}`,
-        subtitle: `${ts.solvedUnaided}/${ts.topic.problemsTarget} solved without help`,
-        remaining: need * st.practiceMinutes,
-        started: ts.solvedUnaided > 0,
-        ...timing(track, topicId),
-      });
+      out.push({ key: taskKey.prac(topicId), type: 'practice', trackId: track.id, topicId, title: `Practice ${ts.topic.title}`, subtitle: `${ts.solvedUnaided}/${ts.topic.problemsTarget} solved without help`, remaining: need * st.practiceMinutes, started: ts.solvedUnaided > 0, syllabus: false, ...timing(track, topicId) });
     }
     return out;
   };
 
-  for (const t of tracks) {
-    const q: QTask[] = [];
-    // Syllabus first: mastery work and practice-session recordings wait until every lecture is done.
-    const later: QTask[] = [];
-    const extra = t.syllabusFirst ? later : q;
-    const items = d.itemsByTrack.get(t.id) ?? [];
-    for (const tp of d.topicsByTrack.get(t.id) ?? []) topicOrder.set(tp.id, orderCounter++);
-    // Mastery work for topics already watched goes first: it is the oldest.
-    // Topics finished before StudyFlow (backfilled) get revisions only, so a
-    // large backfill can't block new lectures; their mastery is logged by hand.
+  const itemWork = (t: Track, itemId: string): Work => {
+    const is = d.items.get(itemId)!;
+    const tp = d.topics.get(is.item.topicId)?.topic;
+    const tm = timing(t, is.item.topicId);
+    const subtitle = t.goal && tp ? [tp.title, tm.due ? `due ${fmtShort(tm.due)}` : ''].filter(Boolean).join(' · ') : [tp?.module, tp?.title].filter(Boolean).join(' · ');
+    return { key: taskKey.item(itemId), type: 'item', trackId: t.id, topicId: is.item.topicId, itemId, title: is.item.title, subtitle, remaining: is.remaining, started: is.doneMin > 0, syllabus: is.syllabus, ...tm };
+  };
+
+  // ---------- queues ----------
+  const syllabusOpen = new Set([...d.syllabusOpen].filter((id) => trackById.has(id)));
+  const finishedInPlan = new Map<string, ISODate>();
+  const queues = new Map<string, Work[]>();
+  /** Work a syllabus-first course does after its last lecture: per topic, its other items then its mastery tasks. */
+  const afterSyllabus = (t: Track): Work[] => {
+    const out: Work[] = [];
     for (const tp of d.topicsByTrack.get(t.id) ?? []) {
-      const ts = d.topics.get(tp.id);
-      if (ts?.watched && !ts.backfilled) extra.push(...masteryTasks(tp.id));
+      for (const it of d.itemsByTrack.get(t.id) ?? []) {
+        const is = d.items.get(it.id)!;
+        if (it.topicId === tp.id && !is.done && !is.syllabus) out.push(itemWork(t, it.id));
+      }
+      const ts = d.topics.get(tp.id)!;
+      if ((ts.watched && !ts.backfilled) || finishedInPlan.has(tp.id)) out.push(...masteryWork(tp.id));
+    }
+    return out;
+  };
+  for (const t of tracks) {
+    const items = d.itemsByTrack.get(t.id) ?? [];
+    if (syllabusOpen.has(t.id)) {
+      queues.set(t.id, items.filter((it) => d.items.get(it.id)!.syllabus && !d.items.get(it.id)!.done).map((it) => itemWork(t, it.id)));
+      continue;
+    }
+    const q: Work[] = [];
+    // Mastery work for topics already watched is the oldest work, so it goes first.
+    // Topics finished before StudyFlow get revisions only, so a big backfill can't block new lectures.
+    for (const tp of d.topicsByTrack.get(t.id) ?? []) {
+      const ts = d.topics.get(tp.id)!;
+      if (ts.watched && !ts.backfilled) q.push(...masteryWork(tp.id));
     }
     const lastIdx = new Map<string, number>();
     items.forEach((it, i) => lastIdx.set(it.topicId, i));
     items.forEach((it, i) => {
-      const is = d.items.get(it.id)!;
-      if (!is.done) {
-        const tp = d.topics.get(it.topicId)?.topic;
-        const tm = timing(t, it.topicId);
-        const isExtra = !!t.syllabusFirst && EXTRA_SESSION.test(`${tp?.title ?? ''} ${it.title}`);
-        (isExtra ? later : q).push({
-          syllabus: !!t.syllabusFirst && !isExtra,
-          key: taskKey.item(it.id),
-          type: 'item',
-          trackId: t.id,
-          topicId: it.topicId,
-          itemId: it.id,
-          title: it.title,
-          subtitle: t.goal && tp ? [tp.title, tm.due ? `due ${fmtShort(tm.due)}` : ''].filter(Boolean).join(' · ') : [tp?.module, tp?.title].filter(Boolean).join(' · '),
-          remaining: is.remaining,
-          started: is.doneMin > 0,
-          ...tm,
-        });
-        topicPending.set(it.topicId, (topicPending.get(it.topicId) ?? 0) + 1);
-      }
-      if (lastIdx.get(it.topicId) === i && !d.topics.get(it.topicId)?.watched) {
-        extra.push(...masteryTasks(it.topicId));
-      }
+      if (!d.items.get(it.id)!.done) q.push(itemWork(t, it.id));
+      if (lastIdx.get(it.topicId) === i && !d.topics.get(it.topicId)?.watched) q.push(...masteryWork(it.topicId));
     });
-    q.push(...later);
     queues.set(t.id, q);
   }
 
-  // Syllabus first: 30-day and pre-StudyFlow revisions wait for the final revision,
-  // which starts once the course has no syllabus lectures left.
-  const syllabusOpen = new Set<string>();
-  const finalRevision = new Set<string>(); // revision keys released for the final revision
-  const finalKind = (r: { topicId: string; stage: RevisionStage }) => r.stage === 'D30' || !!d.topics.get(r.topicId)?.backfilled;
-  const syllabusDone = new Map<string, ISODate>();
-  const LIGHT_REVISION_SHARE = 0.1;
-  const finishedOn = new Map<string, ISODate>(); // topics finished, real or planned
-  for (const ts of d.topics.values()) if (ts.watchedOn) finishedOn.set(ts.topic.id, ts.watchedOn);
-  const recapped = new Set<string>();
-  const revisedOn = new Map<string, ISODate>(); // last day each topic was revised (logged or planned)
-  for (const ts of d.topics.values()) for (const day of Object.values(ts.revisionsDone)) if (day && day > (revisedOn.get(ts.topic.id) ?? '')) revisedOn.set(ts.topic.id, day);
-  const refreshSyllabusOpen = (date?: ISODate) => {
-    for (const t of tracks) {
-      if (!t.syllabusFirst) continue;
-      const open = queues.get(t.id)!.some((x) => x.syllabus);
-      if (open) syllabusOpen.add(t.id);
-      else if (syllabusOpen.delete(t.id) && date) {
-        syllabusDone.set(t.id, date);
-        // The last lecture is done: everything held becomes due now, in syllabus order.
-        for (const r of revs) {
-          if (r.trackId !== t.id || !finalKind(r)) continue;
-          finalRevision.add(r.key);
-          if (r.due < date) r.due = date;
-        }
-      }
-    }
-  };
-  refreshSyllabusOpen();
-  const heldForFinal = (r: { topicId: string; trackId: string; stage: RevisionStage }) => syllabusOpen.has(r.trackId) && finalKind(r);
-
-  // ---------- revisions ----------
-  const revs: RevTask[] = [];
-  const addRev = (topicId: string, stage: RevisionStage, due: ISODate) => {
-    const ts = d.topics.get(topicId)!;
-    const tr = trackById.get(ts.topic.trackId);
-    if (!tr || tr.goal) return;
-    revs.push({
-      key: taskKey.rev(topicId, stage),
-      topicId,
-      trackId: ts.topic.trackId,
-      stage,
-      due,
-      title: `Revise ${ts.topic.title}`,
-      order: topicOrder.get(topicId) ?? 0,
-    });
-  };
-  for (const ts of d.topics.values()) if (ts.next) addRev(ts.topic.id, ts.next.stage, ts.next.due);
-  const overdueRevisions = revs.filter((r) => r.due < todayDate && !heldForFinal(r)).length;
-
-  for (const [key, date] of firstPlanned) {
-    if (isTaskDone(key, d)) continue;
-    carriedTasks++;
-    const [kind, id] = key.split(':');
-    if (kind === 'item') carriedMinutes += d.items.get(id)?.remaining ?? 0;
-    void date;
+  // Items still needed for each open topic to count as finished.
+  const finishLeft = new Map<string, Set<string>>();
+  for (const ts of d.topics.values()) {
+    if (ts.watched || !trackById.has(ts.topic.trackId)) continue;
+    const t = trackById.get(ts.topic.trackId)!;
+    const its = (d.itemsByTrack.get(t.id) ?? []).filter((i) => i.topicId === ts.topic.id);
+    const syl = its.filter((i) => d.items.get(i.id)!.syllabus);
+    const taught = its.filter((i) => i.kind !== 'problem');
+    const need = t.syllabusFirst && syl.length ? syl : taught.length ? taught : its;
+    finishLeft.set(ts.topic.id, new Set(need.filter((i) => !d.items.get(i.id)!.done).map((i) => i.id)));
   }
 
-  // ---------- simulation ----------
+  // ---------- revisions ----------
+  const revs: Rev[] = [];
+  const addRev = (topicId: string, stage: RevisionStage, due: ISODate) => {
+    const ts = d.topics.get(topicId);
+    const tr = ts && trackById.get(ts.topic.trackId);
+    if (!ts || !tr || tr.goal) return;
+    revs.push({ key: taskKey.rev(topicId, stage), topicId, trackId: tr.id, stage, due, order: topicOrder.get(topicId) ?? 0 });
+  };
+  for (const ts of d.topics.values()) if (ts.next) addRev(ts.topic.id, ts.next.stage, ts.next.due);
+  const lastRevised = new Map<string, ISODate>();
+  for (const ts of d.topics.values()) if (ts.lastRevisedOn) lastRevised.set(ts.topic.id, ts.lastRevisedOn);
+  const recentlyRevised = (topicId: string, date: ISODate) => (lastRevised.get(topicId) ?? '') >= addDays(date, -REVISION_SPACING_DAYS);
+  const isBackfilled = (topicId: string) => !!d.topics.get(topicId)?.backfilled && !finishedInPlan.has(topicId);
+  /** Syllabus first: 30-day reviews and reviews of topics done before StudyFlow wait for the final revision. */
+  const held = (r: Rev) => syllabusOpen.has(r.trackId) && (r.stage === 'D30' || isBackfilled(r.topicId));
+  /** Syllabus first, lectures done: due reviews are the course's own work (its final revision), in syllabus order. */
+  const finalMode = (trackId: string) => !!trackById.get(trackId)?.syllabusFirst && !syllabusOpen.has(trackId);
+  const overdueRevisions = revs.filter((r) => r.due < todayDate && !held(r)).length;
+  /** Reviews in a final revision still to do (the course isn't finished until they are). */
+  const finalPass = new Set(revs.filter((r) => finalMode(r.trackId) && r.due <= todayDate).map((r) => r.key));
+
+  // ---------- simulation state ----------
   const loggedToday = minutesLogged(ds, todayDate);
   const days: DayPlan[] = [];
   const eta = new Map<string, ISODate | null>();
   const etaReason = new Map<string, string>();
   const lastWorkDate = new Map<string, ISODate>();
-  const weekStartOf = (date: ISODate) => startOfWeek(date, st.weekStartsOn);
-  let weekStart = weekStartOf(todayDate);
-  const plannedWeek = new Map<string, number>();
-  // This week's course work counts toward each course's share (revisions and notes don't).
+  const syllabusDone = new Map<string, ISODate>();
+  const milestones = new Map<string, ISODate | null>();
+  for (const ts of d.topics.values()) if (ts.topic.dueDate && !ts.watched && trackById.has(ts.topic.trackId)) milestones.set(ts.topic.id, null);
+
+  const weekOf = (date: ISODate) => startOfWeek(date, st.weekStartsOn);
+  let weekStart = weekOf(todayDate);
+  const weekMin = new Map<string, number>();
   for (const l of live(ds.logs)) {
-    if (l.backfill || l.date < weekStart || l.date > todayDate) continue;
-    if (l.kind === 'revision' || l.kind === 'reflection') continue;
-    plannedWeek.set(l.trackId, (plannedWeek.get(l.trackId) ?? 0) + (l.minutesSpent || 0));
+    if (l.backfill || l.date < weekStart || l.date > todayDate || l.kind === 'reflection') continue;
+    weekMin.set(l.trackId, (weekMin.get(l.trackId) ?? 0) + (l.minutesSpent || 0));
   }
-  const minRev = Math.min(...REVISION_STAGES.map((s) => st.revisionMinutes[s]));
 
-  const queuesEmpty = () => [...queues.values()].every((q) => q.length === 0);
-  let capacitySeen = 0;
-
-  // Study days ahead (a day with time left counts), for deadline pacing.
-  const availPrefix: number[] = [0];
+  // Study days ahead (a day with time left), for deadline pacing.
+  const studyPrefix: number[] = [0];
   for (let k = 0; k < maxDays; k++) {
     const c = k === 0 ? Math.max(0, capacityFor(ds, todayDate) - loggedToday) : capacityFor(ds, addDays(todayDate, k));
-    availPrefix.push(availPrefix[k] + (c > 0 ? 1 : 0));
+    studyPrefix.push(studyPrefix[k] + (c > 0 ? 1 : 0));
   }
   const studyDaysBetween = (from: number, to: number) => {
     const a = Math.max(0, Math.min(maxDays, from));
     const b = Math.max(0, Math.min(maxDays, to + 1));
-    return b > a ? availPrefix[b] - availPrefix[a] : 0;
+    return b > a ? studyPrefix[b] - studyPrefix[a] : 0;
   };
-  const deadlineCap = st.deadlineCap ?? 0.5;
-  const sharedTrack = (t: Track) => !(t.goal && t.weight <= 0); // zero-share goals take only deadline time
-  const notYet = (x: QTask, date: ISODate) => !!x.start && x.start > date;
-  const milestones = new Map<string, ISODate | null>();
-  for (const tp of d.topics.values()) if (tp.topic.dueDate && !tp.watched && trackById.has(tp.topic.trackId)) milestones.set(tp.topic.id, null);
+  const notYet = (w: Work, date: ISODate) => !!w.start && w.start > date;
+  let capacitySeen = 0;
+
+  const workLeft = () => {
+    for (const [id, q] of queues) if (q.length || syllabusOpen.has(id)) return true;
+    return finalPass.size > 0; // a final revision counts toward the course's finish date
+  };
 
   for (let i = 0; i < maxDays; i++) {
-    if (i >= horizon && queuesEmpty()) break;
+    if (i >= horizon && !workLeft()) break;
     const date = addDays(todayDate, i);
-    refreshSyllabusOpen(date);
-    if (weekStartOf(date) !== weekStart) {
-      weekStart = weekStartOf(date);
-      plannedWeek.clear();
+    if (weekOf(date) !== weekStart) {
+      weekStart = weekOf(date);
+      weekMin.clear();
     }
     const fullCap = capacityFor(ds, date);
     const cap = i === 0 ? Math.max(0, fullCap - loggedToday) : fullCap;
@@ -341,383 +304,344 @@ export function schedule(
     const hardLimit = Math.floor(cap * (1 + st.overloadTolerance));
     const tasks: PlannedTask[] = [];
     let used = 0;
-    const record = i < horizon;
-    const dayTrack = new Map<string, number>();
+    const dayMin = new Map<string, number>(); // minutes per course today (logged + planned)
+    const lectureToday = new Set<string>(); // courses with a lecture today
+    if (i === 0) {
+      for (const l of live(ds.logs)) {
+        if (l.date !== todayDate || l.backfill) continue;
+        dayMin.set(l.trackId, (dayMin.get(l.trackId) ?? 0) + (l.minutesSpent || 0));
+        if (l.kind === 'item' && l.itemId && d.items.get(l.itemId)?.syllabus) lectureToday.add(l.trackId);
+      }
+    }
 
-    const place = (
-      q: QTask | RevTask,
-      minutes: number,
-      reason: string,
-      extra: Partial<PlannedTask> = {},
-    ) => {
-      const isRev = 'stage' in q;
-      const total = isRev ? minutes : (q as QTask).remaining;
+    const place = (w: { key: string; trackId: string; topicId?: string; title: string }, type: TaskType, minutes: number, total: number, reason: string, extra: Partial<PlannedTask> = {}) => {
       const task: PlannedTask = {
-        key: q.key,
-        type: isRev ? 'revision' : (q as QTask).type,
+        key: w.key,
+        type,
         date,
-        trackId: q.trackId,
-        topicId: q.topicId,
-        itemId: isRev ? undefined : (q as QTask).itemId,
-        stage: isRev ? (q as RevTask).stage : undefined,
-        title: q.title,
-        subtitle: isRev
-          ? `${STAGE_LABEL[(q as RevTask).stage]} revision`
-          : (q as QTask).subtitle,
+        trackId: w.trackId,
+        topicId: w.topicId,
+        title: w.title,
+        subtitle: '',
         minutes,
         partOfRemaining: total,
         isPartial: minutes < total,
         pinned: false,
-        overdueDays: isRev ? Math.max(0, diffDays(date, (q as RevTask).due)) : 0,
-        carriedFrom: firstPlanned.get(q.key),
+        overdueDays: 0,
+        carriedFrom: firstPlanned.get(w.key),
         reason,
         ...extra,
       };
-      if (task.carriedFrom && i === 0) {
-        task.reason = `Carried over from ${fmtLong(task.carriedFrom)}; it stays first in its course queue instead of piling onto one day. ${task.reason}`;
-      }
-      tasks.push(task);
+      if (task.carriedFrom && i === 0) task.reason = `Carried over from ${fmtLong(task.carriedFrom)}: it stays first in its course queue instead of piling onto one day. ${task.reason}`;
+      const same = tasks.find((x) => x.key === task.key);
+      if (same) {
+        // More of a task already on today's list: one row, more minutes.
+        same.minutes += minutes;
+        same.isPartial = same.minutes < same.partOfRemaining;
+      } else tasks.push(task);
       used += minutes;
-      dayTrack.set(q.trackId, (dayTrack.get(q.trackId) ?? 0) + minutes);
-      if (!isRev) {
-        plannedWeek.set(q.trackId, (plannedWeek.get(q.trackId) ?? 0) + minutes);
-        lastWorkDate.set(q.trackId, date);
-      }
+      dayMin.set(w.trackId, (dayMin.get(w.trackId) ?? 0) + minutes);
+      weekMin.set(w.trackId, (weekMin.get(w.trackId) ?? 0) + minutes);
+      if (type !== 'revision' || extra.final) lastWorkDate.set(w.trackId, date);
     };
 
-    const finishQTask = (q: QTask) => {
-      if (q.type === 'item' && q.topicId) {
-        const left = (topicPending.get(q.topicId) ?? 0) - 1;
-        topicPending.set(q.topicId, left);
-        if (left === 0 && milestones.has(q.topicId)) milestones.set(q.topicId, date);
-        if (left === 0) finishedOn.set(q.topicId, date);
-        const ts = d.topics.get(q.topicId);
-        if (left === 0 && ts && !ts.watched) {
-          // Continue from any revision already logged, so a ticked revision never comes back.
-          const nx = nextRevision(date, false, ts.revisionsDone, ts.weak, !!trackById.get(q.trackId)?.syllabusFirst);
-          if (nx) addRev(q.topicId, nx.stage, nx.due < date ? date : nx.due);
-        }
-      }
+    const topicFinished = (topicId: string, trackId: string) => {
+      finishedInPlan.set(topicId, date);
+      if (milestones.has(topicId)) milestones.set(topicId, date);
+      const ts = d.topics.get(topicId)!;
+      const nx = nextRevision({ finishedOn: date, backfilled: false, done: ts.revisionsDone, weak: ts.weak, light: !!trackById.get(trackId)?.syllabusFirst });
+      if (nx) addRev(topicId, nx.stage, nx.due < date ? date : nx.due);
     };
 
-    const placeRevision = (r: RevTask, reasonPrefix = '', opts: { daily?: boolean } = {}) => {
+    const closeSyllabus = (t: Track) => {
+      syllabusOpen.delete(t.id);
+      syllabusDone.set(t.id, date);
+      // Full revision from tomorrow: every topic in syllabus order, then the course's other work.
+      const tomorrow = addDays(date, 1);
+      for (const r of revs) {
+        if (r.trackId !== t.id) continue;
+        r.due = tomorrow;
+        finalPass.add(r.key);
+      }
+      queues.get(t.id)!.push(...afterSyllabus(t));
+    };
+
+    /** Place (part of) a queued task. Returns true when it is finished. */
+    const placeWork = (w: Work, chunk: number, reason: string, extra: Partial<PlannedTask> = {}): boolean => {
+      place(w, w.type, chunk, w.remaining, reason, { itemId: w.itemId, subtitle: w.subtitle, ...extra });
+      if (w.type === 'item' && w.syllabus) lectureToday.add(w.trackId);
+      w.remaining -= chunk;
+      w.started = true;
+      if (w.remaining > 0) return false;
+      const q = queues.get(w.trackId)!;
+      q.splice(q.indexOf(w), 1);
+      if (w.type === 'item' && w.topicId && w.itemId) {
+        const left = finishLeft.get(w.topicId);
+        if (left?.delete(w.itemId) && left.size === 0) topicFinished(w.topicId, w.trackId);
+      }
+      const t = trackById.get(w.trackId)!;
+      if (syllabusOpen.has(t.id) && !q.some((x) => x.syllabus)) closeSyllabus(t);
+      return true;
+    };
+
+    const placeRevision = (r: Rev, reason: string, extra: Partial<PlannedTask> = {}) => {
       const m = st.revisionMinutes[r.stage];
-      const isFinal = finalRevision.has(r.key);
-      const late = isFinal || opts.daily ? 0 : diffDays(date, r.due);
-      const when = opts.daily ? 'today’s short review' : late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : isFinal ? 'next in the final revision' : 'due today';
-      const tr = trackById.get(r.trackId);
-      const final = isFinal ? `Final revision: every ${tr?.short ?? ''} lecture is done, so its time now goes to the revisions held back, in syllabus order. ` : '';
-      const about = opts.daily && tr
-        ? `While you cover the ${tr.short} syllabus you revise a little every day: one earlier topic, oldest first, so you don't forget it. The full revision starts automatically after the last lecture.`
-        : tr?.syllabusFirst && syllabusOpen.has(r.trackId)
-          ? `Light revision while you cover the ${tr.short} syllabus: one short review about a week after each topic, at most ${Math.round(LIGHT_REVISION_SHARE * 100)}% of a day, so you don't forget it. The full revision starts automatically after the last lecture.`
-          : 'Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.';
-      place(r, m, `${reasonPrefix}${final}${STAGE_LABEL[r.stage]} revision, ${when}. ${about}`, isFinal || opts.daily ? { overdueDays: 0 } : {});
-      revisedOn.set(r.topicId, date);
+      const ts = d.topics.get(r.topicId)!;
+      place({ ...r, title: `Revise ${ts.topic.title}` }, 'revision', m, m, reason, { stage: r.stage, subtitle: `${STAGE_LABEL[r.stage]} revision`, overdueDays: Math.max(0, diffDays(date, r.due)), ...extra });
+      lastRevised.set(r.topicId, date);
       revs.splice(revs.indexOf(r), 1);
-      const idx = REVISION_STAGES.indexOf(r.stage);
-      if (idx < REVISION_STAGES.length - 1) {
-        let next = REVISION_STAGES[idx + 1];
-        if (tr?.syllabusFirst && next === 'D1') next = 'D7';
-        addRev(r.topicId, next, addDays(date, stageGap(next, d.topics.get(r.topicId)?.weak)));
-      }
+      finalPass.delete(r.key);
+      const nx = followUp(r.stage, date, ts.weak, !!trackById.get(r.trackId)?.syllabusFirst);
+      if (nx) addRev(r.topicId, nx.stage, nx.due);
     };
 
-    // 1. pinned tasks
-    for (const [key, pd] of pinDate) {
-      if (pd !== date) continue;
-      const r = revs.find((x) => x.key === key);
-      if (r) {
-        placeRevision(r, 'You moved this here. ');
-        tasks[tasks.length - 1].pinned = true;
-        continue;
-      }
-      for (const q of queues.values()) {
-        const idx = q.findIndex((x) => x.key === key);
-        if (idx === -1) continue;
-        const task = q[idx];
-        place(task, task.remaining, 'You moved this here, so it is placed before automatic work.', { pinned: true });
-        q.splice(idx, 1);
-        finishQTask(task);
-        break;
+    /** Split a task so neither piece is shorter than the smallest lecture piece. Returns 0 if it can't be split there. */
+    const fit = (remaining: number, want: number): number => {
+      if (want >= remaining) return remaining;
+      if (want < minChunk) return 0;
+      if (remaining - want < minChunk) return remaining - minChunk >= minChunk ? remaining - minChunk : 0;
+      return want;
+    };
+
+    // ---- 1. moved tasks ----
+    if (cap > 0) {
+      for (const [key, pd] of pinDate) {
+        if (pd !== date) continue;
+        const r = revs.find((x) => x.key === key);
+        if (r) {
+          if (used + st.revisionMinutes[r.stage] <= hardLimit) placeRevision(r, 'You moved this here.', { pinned: true });
+          continue;
+        }
+        for (const q of queues.values()) {
+          const w = q.find((x) => x.key === key);
+          if (!w) continue;
+          const chunk = fit(w.remaining, hardLimit - used);
+          if (chunk > 0) placeWork(w, chunk, 'You moved this here, so it comes before automatic work.', { pinned: true });
+          break;
+        }
       }
     }
 
-    // 2. due revisions within the revision budget
+    // ---- 2. revisions ----
     if (cap > 0) {
-      const budget = Math.min(cap, Math.max(cap * st.revisionCap, minRev));
+      const revBudget = Math.min(cap, Math.max(Math.floor(cap * st.revisionCap), minRev));
+      const lightBudget = Math.max(Math.floor(cap * LIGHT_REVISION_SHARE), cap >= 60 ? recapMin : 0);
       let revUsed = 0;
-      // Syllabus first: light revision while lectures remain; once they're done the
-      // course's whole share of the day goes to its (final) revision.
-      const W = tracks.filter((t) => sharedTrack(t)).reduce((s, t) => s + t.weight, 0) || 1;
-      const ownUsed = new Map<string, number>();
-      const ownBudget = (t: Track) =>
-        syllabusOpen.has(t.id) ? Math.max(Math.floor(cap * LIGHT_REVISION_SHARE), st.revisionMinutes.D7) : Math.max(Math.floor((cap * t.weight) / W), minRev);
+      const lightUsed = new Map<string, number>();
       const due = revs
-        .filter((r) => r.due <= date && !pinnedLater(r.key, date) && !heldForFinal(r))
+        .filter((r) => r.due <= date && !held(r) && !finalMode(r.trackId) && !pinnedLater(r.key, date))
         .sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
       for (const r of due) {
         const m = st.revisionMinutes[r.stage];
-        if (used + m > cap) continue;
-        const tr = trackById.get(r.trackId);
-        if (tr?.syllabusFirst) {
-          const u = ownUsed.get(tr.id) ?? 0;
-          if (u + m > ownBudget(tr)) continue;
-          if (syllabusOpen.has(tr.id) && revUsed + m > budget) continue;
-          placeRevision(r);
-          ownUsed.set(tr.id, u + m);
-          if (syllabusOpen.has(tr.id)) revUsed += m;
-          // Final revision is the course's own work now: it counts toward its weekly share.
-          else plannedWeek.set(tr.id, (plannedWeek.get(tr.id) ?? 0) + m);
-          continue;
+        if (used + m > cap || revUsed + m > revBudget) continue;
+        const tr = trackById.get(r.trackId)!;
+        const late = diffDays(date, r.due);
+        const when = late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : 'due today';
+        if (syllabusOpen.has(tr.id)) {
+          if ((lightUsed.get(tr.id) ?? 0) + m > lightBudget || recentlyRevised(r.topicId, date)) continue;
+          placeRevision(r, `${STAGE_LABEL[r.stage]} review, ${when}. While you cover the ${tr.short} syllabus you get light revision: one review about a week after each topic, at most ${Math.round(LIGHT_REVISION_SHARE * 100)}% of the day. The full revision starts by itself after the last lecture.`);
+          lightUsed.set(tr.id, (lightUsed.get(tr.id) ?? 0) + m);
+        } else {
+          placeRevision(r, `${STAGE_LABEL[r.stage]} revision, ${when}. Reviews on day 0, 1, 7 and 30 fix the topic in long-term memory.`);
         }
-        if (revUsed + m > budget) continue;
-        placeRevision(r);
         revUsed += m;
       }
-      // Syllabus first: a little revision every study day, even when no 7-day review
-      // is due: the oldest topic from before StudyFlow still waiting, else the next
-      // 7-day review a little early. 30-day reviews stay for the full revision, so
-      // every topic is revised once more at the end.
+      // Syllabus first: one short revision every study day, even with no review due.
       for (const t of tracks) {
-        if (!t.syllabusFirst || !syllabusOpen.has(t.id) || (ownUsed.get(t.id) ?? 0) > 0) continue;
-        const pool = revs.filter((r) => r.trackId === t.id && !pinnedLater(r.key, date));
-        const held = pool.filter((r) => finalKind(r) && r.stage !== 'D30').sort((a, b) => a.order - b.order || (a.due < b.due ? -1 : 1));
-        const early = pool.filter((r) => !finalKind(r)).sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
-        // An early 7-day review only when it's nearly due, so reviews stay spaced out.
-        const recentlyRevised = (id: string) => (revisedOn.get(id) ?? '') >= addDays(date, -3);
-        const soon = early.filter((r) => r.due <= addDays(date, 3) && !recentlyRevised(r.topicId));
-        const pick = held.find((r) => !recentlyRevised(r.topicId)) ?? soon[0];
+        if (!syllabusOpen.has(t.id) || (lightUsed.get(t.id) ?? 0) > 0) continue;
+        const pool = revs.filter((r) => r.trackId === t.id && !pinnedLater(r.key, date) && !recentlyRevised(r.topicId, date));
+        const earlier = pool.filter((r) => isBackfilled(r.topicId) && r.stage !== 'D30').sort((a, b) => a.order - b.order);
+        const soon = pool.filter((r) => !held(r) && r.due <= addDays(date, REVISION_SPACING_DAYS)).sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
+        const pick = earlier[0] ?? soon[0];
         if (pick) {
           const m = st.revisionMinutes[pick.stage];
-          if (used + m > cap || m > ownBudget(t)) continue;
-          placeRevision(pick, '', { daily: true });
-          ownUsed.set(t.id, m);
-          revUsed += m;
+          if (m > lightBudget || used + m > cap) continue;
+          const why = earlier[0]
+            ? `No ${t.short} review is due today, so you revise an earlier topic, the ones done before StudyFlow first.`
+            : `No ${t.short} review is due today, so this one comes a little early.`;
+          placeRevision(pick, `${why} One short revision every study day keeps old topics fresh while you finish the syllabus.`, { overdueDays: 0, subtitle: earlier[0] ? 'Earlier topic review' : `${STAGE_LABEL[pick.stage]} revision` });
+          lightUsed.set(t.id, m);
           continue;
         }
-        // Nothing left to revise early: a quick recap of the topic finished most recently
-        // (it uses the next-day review slot, which syllabus-first courses skip otherwise).
-        const recent = [...finishedOn.entries()]
-          .filter(([id, on]) => on <= date && d.topics.get(id)?.topic.trackId === t.id && !d.topics.get(id)?.revisionsDone.D1 && !recapped.has(id) && !recentlyRevised(id))
-          .sort((a, b) => (a[1] === b[1] ? (topicOrder.get(b[0]) ?? 0) - (topicOrder.get(a[0]) ?? 0) : a[1] < b[1] ? 1 : -1))[0];
-        if (!recent) {
-          // Last resort: the next 7-day review, a little early.
-          const r = early[0];
-          if (!r) continue;
-          const m = st.revisionMinutes[r.stage];
-          if (used + m > cap || m > ownBudget(t)) continue;
-          placeRevision(r, '', { daily: true });
-          ownUsed.set(t.id, m);
-          revUsed += m;
-          continue;
-        }
-        const m = st.revisionMinutes.D1;
-        if (used + m > cap) continue;
-        const tp = d.topics.get(recent[0])!.topic;
-        recapped.add(tp.id);
-        revisedOn.set(tp.id, date);
-        place(
-          { key: taskKey.rev(tp.id, 'D1'), topicId: tp.id, trackId: t.id, stage: 'D1', due: date, title: `Revise ${tp.title}`, order: topicOrder.get(tp.id) ?? 0 },
-          m,
-          `Quick recap of the topic you finished most recently. While you cover the ${t.short} syllabus you revise a little every day, so you don't forget it; the full revision starts automatically after the last lecture.`,
-          { overdueDays: 0, subtitle: 'Quick recap' },
-        );
-        ownUsed.set(t.id, m);
-        revUsed += m;
+        // Nothing to revise early: a quick recap of the topic finished most recently.
+        const finished = (d.topicsByTrack.get(t.id) ?? [])
+          .map((tp) => ({ id: tp.id, on: finishedInPlan.get(tp.id) ?? d.topics.get(tp.id)!.watchedOn }))
+          .filter((x): x is { id: string; on: ISODate } => !!x.on && x.on < date && !recentlyRevised(x.id, date))
+          .sort((a, b) => (a.on === b.on ? (topicOrder.get(b.id) ?? 0) - (topicOrder.get(a.id) ?? 0) : a.on < b.on ? 1 : -1));
+        const recent = finished[0];
+        if (!recent || recapMin > lightBudget || used + recapMin > cap) continue;
+        const tp = d.topics.get(recent.id)!.topic;
+        place({ key: taskKey.recap(tp.id), trackId: t.id, topicId: tp.id, title: `Revise ${tp.title}` }, 'revision', recapMin, recapMin, `Quick recap of ${tp.title}, the topic you finished most recently. One short revision every study day keeps it fresh while you finish the ${t.short} syllabus.`, { subtitle: 'Quick recap', recap: true });
+        lastRevised.set(tp.id, date);
+        lightUsed.set(t.id, recapMin);
       }
     }
 
-    // 3. deadline work: the pace that finishes each open milestone on time
+    // ---- 3. deadline work ----
     if (cap > 0) {
       const budget = Math.floor(cap * deadlineCap);
       let dlUsed = 0;
-      const paced: { t: Track; rate: number; bind: QTask; late: boolean }[] = [];
+      const paced: { t: Track; rate: number; bind: Work; late: boolean }[] = [];
       for (const t of tracks) {
         let cum = 0;
-        let best: { rate: number; bind: QTask; late: boolean } | null = null;
-        for (const x of queues.get(t.id)!) {
-          if (pinnedLater(x.key, date)) continue;
-          if (notYet(x, date)) break; // later work in this queue waits for it
-          cum += x.remaining;
-          if (!x.due) continue;
-          const dueIdx = diffDays(x.due, todayDate);
+        let best: { rate: number; bind: Work; late: boolean } | null = null;
+        for (const w of queues.get(t.id)!) {
+          if (pinnedLater(w.key, date)) continue;
+          if (notYet(w, date)) break; // later work in this queue waits for it
+          cum += w.remaining;
+          if (!w.due) continue;
+          const dueIdx = diffDays(w.due, todayDate);
           const late = dueIdx < i;
           const rate = late ? cum : cum / Math.max(1, studyDaysBetween(i, dueIdx));
-          if (!best || rate > best.rate) best = { rate, bind: x, late };
+          if (!best || rate > best.rate) best = { rate, bind: w, late };
         }
         if (best) paced.push({ t, ...best });
       }
-      paced.sort((a, b) => b.rate - a.rate);
+      paced.sort((a, b) => Number(b.late) - Number(a.late) || b.rate - a.rate);
       for (const p of paced) {
         const q = queues.get(p.t.id)!;
-        let want = Math.ceil(p.rate) - (dayTrack.get(p.t.id) ?? 0);
+        let want = Math.ceil(p.rate) - (dayMin.get(p.t.id) ?? 0);
         while (want > 0 && dlUsed < budget && used < cap) {
-          const qi = q.findIndex((x) => !pinnedLater(x.key, date));
-          if (qi === -1) break;
-          const task = q[qi];
-          if (notYet(task, date) || !task.due) break;
-          const room = Math.min(cap - used, budget - dlUsed + st.minChunkMin);
-          let chunk = Math.min(task.remaining, want, room);
-          if (chunk < task.remaining && task.remaining - chunk < st.minChunkMin) {
-            // Never leave a crumb: take the rest if it fits, otherwise leave a real piece for later.
-            chunk = task.remaining <= room ? task.remaining : task.remaining - st.minChunkMin;
-          }
-          if (chunk < task.remaining && chunk < st.minChunkMin) {
-            // Too small to split well here: start it on a day with room for a real piece.
-            if (task.remaining < 2 * st.minChunkMin || st.minChunkMin > room) break;
-            chunk = st.minChunkMin;
-          }
+          const w = q.find((x) => !pinnedLater(x.key, date));
+          if (!w || notYet(w, date) || !w.due) break;
+          const room = Math.min(cap - used, budget - dlUsed);
+          let chunk = fit(w.remaining, Math.min(w.remaining, Math.max(want, minChunk), room));
+          if (chunk > room) chunk = 0;
           if (chunk <= 0) break;
           const pace = fmtMinutes(Math.ceil(p.rate));
           const why = p.late
-            ? `“${p.bind.milestone}” was due ${fmtShort(p.bind.due!)}; catching up comes first (at most ${Math.round(deadlineCap * 100)}% of a day, so your courses keep moving).`
-            : task.milestone === p.bind.milestone
-              ? `“${task.milestone}” is due ${fmtShort(task.due!)}: about ${pace} a day finishes it on time.`
-              : `Part of “${task.milestone}” (due ${fmtShort(task.due!)}). About ${pace} a day keeps every ${p.t.short} milestone on time; the tightest is “${p.bind.milestone}”, due ${fmtShort(p.bind.due!)}.`;
-          const what = task.started ? 'Continues a task you already started. ' : '';
-          const split = chunk < task.remaining ? `Split: ${fmtMinutes(chunk)} now, ${fmtMinutes(task.remaining - chunk)} later. ` : '';
-          place(task, chunk, what + split + why);
-          task.remaining -= chunk;
-          task.started = true;
+            ? `“${p.bind.milestone}” was due ${fmtShort(p.bind.due!)}; catching up comes first, within ${Math.round(deadlineCap * 100)}% of the day so your courses keep moving.`
+            : w.milestone === p.bind.milestone
+              ? `“${w.milestone}” is due ${fmtShort(w.due!)}: about ${pace} a day finishes it on time.`
+              : `Part of “${w.milestone}” (due ${fmtShort(w.due!)}). About ${pace} a day keeps every ${p.t.short} milestone on time; the tightest is “${p.bind.milestone}”, due ${fmtShort(p.bind.due!)}.`;
+          const split = chunk < w.remaining ? `Split: ${fmtMinutes(chunk)} now, ${fmtMinutes(w.remaining - chunk)} later. ` : '';
+          placeWork(w, chunk, (w.started ? 'Continues a task you started. ' : '') + split + why);
           want -= chunk;
           dlUsed += chunk;
-          if (task.remaining <= 0) {
-            q.splice(qi, 1);
-            finishQTask(task);
-          }
         }
       }
     }
 
-    // 4. course time
-    // Syllabus first also means priority: until its last lecture the course gets at
-    // least its share of each day's course time, whatever the week's balance says.
-    // The share counts everything the course already has today (revisions too) and
-    // leaves out goal time, and a lecture never pushes it more than 10 minutes past it.
-    // The first lecture of the day always counts, so the course moves every day.
-    const goalToday = tracks.filter((t) => !sharedTrack(t)).reduce((s, t) => s + (dayTrack.get(t.id) ?? 0), 0);
-    const dayBase = Math.max(0, cap - goalToday);
-    const courseDay = new Map<string, number>();
-    const Wall = tracks.filter((t) => sharedTrack(t)).reduce((s, t) => s + t.weight, 0) || 1;
-    const dailyPriority = (t: Track, q: QTask, chunk: number) => {
-      if (!t.syllabusFirst || !q.syllabus || !sharedTrack(t)) return false;
-      if (!(courseDay.get(t.id) ?? 0)) return true;
-      return (dayTrack.get(t.id) ?? 0) + chunk <= (t.weight / Wall) * dayBase + 10;
+    // ---- 4. course time ----
+    const goalToday = tracks.filter((t) => !shared(t)).reduce((s, t) => s + (dayMin.get(t.id) ?? 0), 0);
+    const dayBase = Math.max(0, fullCap - goalToday);
+    const lectureReason = (w: Work, chunk: number) => {
+      const what = w.started ? `Continues a ${trackById.get(w.trackId)?.goal ? 'task' : 'lecture'} you started. ` : '';
+      return what + (chunk < w.remaining ? `Split: ${fmtMinutes(chunk)} now, ${fmtMinutes(w.remaining - chunk)} on a later day. ` : '');
     };
+    // 4a. Syllabus first = priority: a lecture every study day, up to the course's share of the day.
+    for (const t of tracks) {
+      if (cap <= 0 || !syllabusOpen.has(t.id) || !shared(t)) continue;
+      const target = (t.weight / sharedWeight) * dayBase;
+      for (let guard = 0; guard < 100; guard++) {
+        const room = cap - used;
+        const w = queues.get(t.id)!.find((x) => x.syllabus && !pinnedLater(x.key, date));
+        if (!w || room <= 0 || notYet(w, date)) break;
+        const have = dayMin.get(t.id) ?? 0;
+        const first = !lectureToday.has(t.id);
+        let want = target - have;
+        if (first) want = Math.max(want, Math.min(w.remaining, minChunk));
+        if (want <= 0) break;
+        // a whole lecture if it fits the share (10 minutes of slack), else a piece of at least 20 minutes
+        let chunk = w.remaining <= want + 10 ? w.remaining : fit(w.remaining, Math.floor(want));
+        if (chunk > room) chunk = fit(w.remaining, room);
+        if (chunk <= 0) break;
+        const share = Math.round((t.weight / sharedWeight) * 100);
+        placeWork(w, chunk, `${lectureReason(w, chunk)}${t.name} comes first until its syllabus is done: a lecture every study day and up to its ${share}% share of the day, whatever the week's balance says.`);
+      }
+    }
+    // 4b. Weekly balance: each slot to the course furthest below its weekly share.
     const blocked = new Set<string>();
-    for (let guard = 0; guard < 200; guard++) {
+    for (let guard = 0; guard < 300; guard++) {
       const room = cap - used;
       if (room <= 0) break;
-      const candidates: { t: Track; q: QTask; qi: number; chunk: number }[] = [];
+      type Cand = { t: Track; w?: Work; r?: Rev; chunk: number };
+      const cands: Cand[] = [];
       for (const t of tracks) {
         if (blocked.has(t.id)) continue;
-        const q = queues.get(t.id)!;
-        const qi = q.findIndex((x) => !pinnedLater(x.key, date));
-        if (qi === -1) continue;
-        const task = q[qi];
-        if (notYet(task, date)) continue;
-        let chunk = Math.min(task.remaining, room);
-        if (chunk < task.remaining) {
-          // Never leave a piece shorter than minChunk on either side of a split.
-          if (task.remaining - chunk < st.minChunkMin) chunk = task.remaining - st.minChunkMin;
-          if (chunk < st.minChunkMin) {
-            blocked.add(t.id);
+        if (finalMode(t.id)) {
+          const r = revs.filter((x) => x.trackId === t.id && x.due <= date && !pinnedLater(x.key, date)).sort((a, b) => a.order - b.order)[0];
+          if (r) {
+            const m = st.revisionMinutes[r.stage];
+            if (m <= room) cands.push({ t, r, chunk: m });
+            else blocked.add(t.id);
             continue;
           }
+          // The course's other work waits until its final revision is through.
+          if (revs.some((x) => x.trackId === t.id && finalPass.has(x.key))) continue;
         }
-        candidates.push({ t, q: task, qi, chunk });
+        const w = queues.get(t.id)!.find((x) => !pinnedLater(x.key, date));
+        if (!w || notYet(w, date)) continue;
+        const chunk = fit(w.remaining, Math.min(w.remaining, room));
+        if (chunk <= 0) {
+          blocked.add(t.id);
+          continue;
+        }
+        cands.push({ t, w, chunk });
       }
-      if (!candidates.length) break;
-      // A zero-share goal only gets course time when no course has work left.
-      const shared = candidates.filter((c) => sharedTrack(c.t));
-      if (shared.length) candidates.splice(0, candidates.length, ...shared);
-      const W = candidates.reduce((s, c) => s + c.t.weight, 0) || 1;
-      const weekTotal = [...plannedWeek.entries()].reduce((s, [id, v]) => s + (sharedTrack(trackById.get(id) ?? ({} as Track)) ? v : 0), 0);
+      if (!cands.length) break;
+      // A goal without a share only gets course time when no course has work left.
+      const pool = cands.some((c) => shared(c.t)) ? cands.filter((c) => shared(c.t)) : cands;
+      const W = pool.reduce((s, c) => s + c.t.weight, 0) || 1;
+      const weekTotal = tracks.filter(shared).reduce((s, t) => s + (weekMin.get(t.id) ?? 0), 0);
       const daysLeft = Math.max(1, 7 - diffDays(date, weekStart));
-      let best: (typeof candidates)[number] | null = null;
+      let best: Cand | null = null;
       let bestScore = -Infinity;
       let bestFloor = false;
-      let bestDaily = false;
-      for (const c of candidates) {
-        const mine = plannedWeek.get(c.t.id) ?? 0;
-        const share = (c.t.weight / W) * (weekTotal + c.chunk) - mine;
+      for (const c of pool) {
+        const mine = weekMin.get(c.t.id) ?? 0;
+        const deficit = (c.t.weight / W) * (weekTotal + c.chunk) - mine;
         const floor = (c.t.minWeeklyMin - mine) / daysLeft;
-        const daily = dailyPriority(c.t, c.q, c.chunk);
-        const score = daily ? 1e6 - (dayTrack.get(c.t.id) ?? 0) : Math.max(share, floor);
+        const score = Math.max(deficit, floor);
         if (score > bestScore + 1e-9 || (Math.abs(score - bestScore) < 1e-9 && best && c.t.priority < best.t.priority)) {
           best = c;
           bestScore = score;
-          bestFloor = !daily && floor > share;
-          bestDaily = daily;
+          bestFloor = floor > deficit;
         }
       }
       const c = best!;
-      const mine = plannedWeek.get(c.t.id) ?? 0;
-      const below = Math.round((c.t.weight / W) * weekTotal - mine);
+      const below = Math.round((c.t.weight / W) * weekTotal - (weekMin.get(c.t.id) ?? 0));
       let why: string;
-      if (bestDaily) why = `${c.t.name} comes first until its syllabus is done: a lecture every day, up to its ${c.t.weight}% share of the day, whatever the week's balance.`;
+      if (!shared(c.t)) why = `Your courses have no work that fits here, so ${c.t.name} gets ahead of its deadlines.`;
       else if (bestFloor) why = `Keeps ${c.t.name} moving: it needs at least ${fmtMinutes(c.t.minWeeklyMin)} a week.`;
       else if (below > 0) why = `${c.t.name} is ${fmtMinutes(below)} below its ${c.t.weight}% share this week.`;
-      else if (!sharedTrack(c.t)) why = `Your courses have no work that fits here, so ${c.t.name} gets ahead of its deadlines.`;
-      else if (candidates.length === 1) why = `${c.t.name} is the only course with work that fits here.`;
-      else why = `${c.t.name} has the highest share (${c.t.weight}%) among courses at their target.`;
+      else if (pool.length === 1) why = `${c.t.name} is the only course with work that fits here.`;
+      else why = `${c.t.name} has the largest share (${c.t.weight}%) among courses at their target this week.`;
+      if (c.r) {
+        placeRevision(c.r, `Final revision: every ${c.t.short} lecture is done, so its share of the day goes to revising every topic in syllabus order. ${why}`, { final: true, subtitle: 'Final revision', overdueDays: 0 });
+        continue;
+      }
+      const w = c.w!;
       let what = '';
-      if (c.q.type === 'item') {
-        if (c.q.started) what = 'Continues a lecture you already started. ';
-        else what = `Next in ${c.t.short}. `;
-        if (c.chunk < c.q.remaining) what += `Split: ${fmtMinutes(c.chunk)} now, ${fmtMinutes(c.q.remaining - c.chunk)} on a later day. `;
-      } else if (c.q.type === 'implement') {
-        what = 'You have watched this topic; coding it without help is what turns watching into mastery. ';
-      } else if (c.q.type === 'practice') {
-        what = 'Problems solved without help count toward mastering this topic. ';
-      }
-      place(c.q, c.chunk, what + why);
-      courseDay.set(c.t.id, (courseDay.get(c.t.id) ?? 0) + c.chunk);
-      c.q.remaining -= c.chunk;
-      c.q.started = true;
-      if (c.q.remaining <= 0) {
-        queues.get(c.t.id)!.splice(c.qi, 1);
-        finishQTask(c.q);
-      }
+      if (w.type === 'item') what = w.started ? lectureReason(w, c.chunk) : `Next in ${c.t.short}. ${lectureReason(w, c.chunk)}`;
+      else if (w.type === 'implement') what = 'You have watched this topic; coding it without help turns watching into mastery. ';
+      else if (w.type === 'practice') what = 'Problems solved without help count toward mastering this topic. ';
+      placeWork(w, c.chunk, what + why);
     }
 
-    // 5. same-day revision for topics finished today, inside the tolerance
-    for (const r of revs.filter((x) => x.stage === 'D0' && x.due === date && !pinnedLater(x.key, date))) {
+    // ---- 5. same-day revision for topics finished today ----
+    for (const r of revs.filter((x) => x.stage === 'D0' && x.due === date && !held(x) && !pinnedLater(x.key, date))) {
       const m = st.revisionMinutes.D0;
-      if (cap > 0 && used + m <= hardLimit) placeRevision(r, 'You finish this topic today. ');
+      if (cap > 0 && used + m <= hardLimit) placeRevision(r, 'You finish this topic today: a short same-day review fixes it before you sleep on it.');
     }
 
-    if (record) {
-      days.push({
-        date,
-        capacity: cap,
-        planned: used,
-        rest: fullCap === 0,
-        tasks,
-        overLimit: used > hardLimit,
-      });
-    }
+    if (i < horizon) days.push({ date, capacity: cap, planned: used, rest: fullCap === 0, tasks, overLimit: used > hardLimit });
   }
 
+  // ---------- finish dates ----------
   for (const t of tracks) {
     const q = queues.get(t.id)!;
     const state = d.tracks.get(t.id)!;
     if (state.itemsTotal === 0) {
       eta.set(t.id, null);
-      etaReason.set(t.id, 'Add this course’s lectures to get a completion date.');
-    } else if (q.length === 0) {
+      etaReason.set(t.id, 'Add this course’s lectures to get a finish date.');
+    } else if (q.length === 0 && !syllabusOpen.has(t.id)) {
       const last = lastWorkDate.get(t.id);
       eta.set(t.id, last ?? todayDate);
-      etaReason.set(t.id, last ? `Last planned session on ${fmtShort(last)} at your current hours and weights.` : 'Complete.');
+      etaReason.set(t.id, last ? `Last planned session on ${fmtShort(last)} at your current hours and shares.` : 'Complete.');
     } else {
       eta.set(t.id, null);
-      etaReason.set(
-        t.id,
-        capacitySeen === 0
-          ? 'No study hours are set, so nothing can be scheduled.'
-          : `Not within ${Math.round(maxDays / 365)} years at the current hours. Add hours or raise this course’s share.`,
-      );
+      etaReason.set(t.id, capacitySeen === 0 ? 'No study hours are set, so nothing can be planned.' : `Not within ${Math.round(maxDays / 365)} years at the current hours. Add hours or raise this course’s share.`);
     }
   }
 

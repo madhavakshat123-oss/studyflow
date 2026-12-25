@@ -37,9 +37,9 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
           // Rate every lecture: low ratings bring the topic's revisions sooner.
           onAfterDone(ts.topic, lastOfTopic ? `You finished ${ts.topic.title}. How well do you understand it?` : `How well did you understand "${item.title}"?`);
         }
-      } else if (task.type === 'revision' && topic && task.stage) {
-        const ids = await logRevision(topic, task.stage, task.minutes);
-        undoable(`${STAGE_LABEL[task.stage]} revision logged`, ids);
+      } else if (task.type === 'revision' && topic) {
+        const ids = await logRevision(topic, task.recap ? undefined : task.stage, task.minutes);
+        undoable(task.recap || !task.stage ? `Quick recap of ${topic.title} logged` : `${STAGE_LABEL[task.stage]} revision logged`, ids);
         onAfterDone(topic, `How well did you remember ${topic.title}?`);
       } else if (task.type === 'implement' && topic) {
         const ids = await logImplement(topic, true, task.minutes);
@@ -93,9 +93,18 @@ export function TaskRow({ task, onAfterDone, draggable, compact }: { task: Plann
         </div>
         <span className="chip num">{fmtMinutes(task.minutes)}</span>
         {draggable && (
-          <span className="faint" style={{ cursor: 'grab' }} aria-hidden>
+          <button
+            className="icon-btn faint"
+            style={{ cursor: 'grab' }}
+            aria-label={`Move ${task.title} to another day`}
+            title="Move to another day"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSheet('move');
+            }}
+          >
             <Icon name="grip" size={18} />
-          </span>
+          </button>
         )}
       </div>
       {open && (
@@ -150,8 +159,8 @@ function PartialSheet({ task, onClose, onAfterDone }: { task: PlannedTask; onClo
       const ids = await logImplement(topic, false, minutes);
       toast('Attempt saved; the task stays until you implement it without help', { label: 'Undo', run: () => void undoLogs(ids) });
       onAfterDone(topic, `What made ${topic.title} hard to implement?`);
-    } else if (task.type === 'revision' && topic && task.stage) {
-      const ids = await logRevision(topic, task.stage, minutes);
+    } else if (task.type === 'revision' && topic) {
+      const ids = await logRevision(topic, task.recap ? undefined : task.stage, minutes);
       toast('Revision logged', { label: 'Undo', run: () => void undoLogs(ids) });
     }
     onClose();

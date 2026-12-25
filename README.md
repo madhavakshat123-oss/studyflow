@@ -16,32 +16,39 @@ It's a Progressive Web App: one codebase that installs on iPhone (Home Screen) a
 | Mac app | Installed web app via Safari → File → Add to Dock |
 | Native SwiftUI app, WidgetKit widget, menu-bar app | **Not built**. It would need Xcode and an Apple Developer account |
 
-## How the scheduler decides
+## How the planner decides
 
-The plan is rebuilt from your current state every time you log. Yesterday's list is never copied forward.
+The plan is rebuilt from your current state every time something changes. Yesterday's list is never copied forward. The planner is pure TypeScript (`src/engine/`) and every rule below has a test.
 
-1. **Capacity:** minutes for that weekday, minus commitments. Rest days get 0, and today also subtracts what you've already logged.
-2. **Moved tasks first:** tasks you dragged or moved stay on the day you chose.
-3. **Due revisions:** oldest first, using at most 25% of the day. Overflow moves to the next day, so revisions are delayed but never dropped.
-4. **Deadline work:** a goal milestone with a due date (GSoC 2027), or a course with a target date, gets the minutes a day that finish it on time, using at most half the day. A milestone with a start date isn't planned before it.
-5. **Course time:** shared by weights (Java DSA 40, Problem Solving 30, Aptitude 15, Web Dev 15). Each slot goes to the course furthest below its weekly share. Each course also has a weekly minimum, so all four keep moving.
-6. **Same-day revision:** when the plan finishes a topic, its same-day revision is added, within a 10% overload allowance.
-7. **Splitting:** lectures split across days only if both pieces are at least 20 minutes.
+1. **Capacity:** minutes for that weekday, minus commitments (**Busy**). Rest days get 0, and today also subtracts what you've already logged.
+2. **Moved tasks** stay on the day you chose.
+3. **Due revisions,** oldest first, at most 25% of the day. Overflow moves to later days; nothing is dropped.
+4. **Deadline work** (GSoC milestones) gets the minutes a day that finish each milestone on time, at most half the day, never before a milestone's start date. Late milestones catch up first, within the same cap.
+5. **Course time** is shared by weights (Java DSA 40, Problem Solving 30, Aptitude 15, Web Dev 15): each slot goes to the course furthest below its weekly share, with weekly minimums so every course moves. **Java DSA priority:** until its last syllabus lecture, Java DSA gets at least one lecture every study day and up to its 40% share of that day's non-GSoC time, whatever the week's balance says (its revisions count toward that share).
+6. **Same-day revision** when the plan finishes a topic, within the 10% overload allowance.
+7. Lectures split only if both pieces are at least 20 minutes. A missed task stays first in its course queue and returns at that course's next slot.
+8. Every task carries a short reason; finish dates come from simulating forward.
 
-A missed lecture stays first in its course queue and returns at that course's next slot, so tomorrow never gets a whole missed day. Each task shows a plain-language reason. Completion dates come from simulating forward until each course is finished.
+**Revisions:** day 0 / 1 / 7 / 30, each counted from when the previous one was actually done. Topics rated 1–2/5 come back sooner (0 / 1 / 4 / 14). Topics done before StudyFlow start at the 7-day review. **Mastery** = watched + understanding ≥ 4 + 7-day revision + implement/practice where the course needs it.
 
-**Mastery:** a topic counts as mastered when you've watched it, rated your understanding at least 4/5 and done the 7-day revision. Depending on the course, you must also have implemented it without help and/or solved its target number of problems unaided. Topics you mark as done from before StudyFlow get 7- and 30-day revisions only, so a big back-fill doesn't block new lectures.
+**Java DSA, syllabus first (automatic):** lectures in Apna College order from your furthest finished lecture; implement/practice tasks and practice-session recordings wait. Light revision meanwhile: one 7-day review per finished topic, at least one short revision every study day (at most 10% of the day): an earlier topic (pre-StudyFlow first) or a 10-minute **Quick recap**; never the same topic twice within 3 days. 30-day reviews and pre-StudyFlow reviews wait for the final revision. After the last lecture, Java DSA's whole share goes to the **full revision** (every topic in syllabus order), then its implement/practice work.
 
-**Syllabus first (Java DSA, automatic):** you continue from your furthest finished lecture (Update from Apna College counts any skipped lecture before it as done) and lectures come before everything else in that course. You revise a little every study day: one short review about a week after each topic, or on a day with none due an older topic (pre-StudyFlow first) or a 10-minute recap of the topic you finished last, using at most 10% of the day. Implement and practice tasks, practice-session recordings and 30-day reviews wait. When the last lecture is done, the course's whole share of the day switches to the full revision by itself, every topic in syllabus order, then its practice. It is switched on automatically; the switch in Courses → Java DSA is only for turning it off.
+## Update from Apna College
 
-All of these settings can be changed in the app.
+The **StudyFlow: copy progress** bookmark runs only on apnacollege.in, reads your course outlines and per-lecture progress (no name, email or password), shows how much you moved since your last copy, and copies the data to your clipboard. Nothing is sent anywhere. In StudyFlow: **Paste → preview → Apply** (with **Undo**). Apna College is the source of truth for SigmaX lectures: everything before your furthest finished Java lecture counts as done, and lectures after it that StudyFlow has ticked but Apna hasn't are un-ticked. Re-watching a finished topic on a later day counts as revising it.
+
+## App updates
+
+Settings → **App version** shows `Version <short git SHA> · <build time IST>`. The app checks `version.json` (fetched past every cache) when it opens, every 30 minutes and when it comes back into view, and shows **New version ready — Update now**. Update now asks the service worker for the new version, skips waiting and reloads; if no worker is ready it clears the old cache and reloads past it.
+
+A Safari **Add to Dock** app has its own storage, separate from Safari tabs. Re-adding it creates an empty app: import your latest backup (Settings → Backup) or update from Apna College to get your data back.
 
 ## Run it on your Mac
 
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # 27 tests: scheduler guarantees, Apna import, sync
+npm test         # planner rules, Apna import, GSoC, backup, acceptance checks, sync
 npm run build    # production build in dist/
 ```
 
@@ -93,20 +100,15 @@ Your SigmaX courses stay the main goal. GSoC 2027 sits beside them as a goal of 
 
 Everything the application needs is due 14 Mar, the day before the form opens. The tasks finished in the 24 Dec setup session (tools installed, Git practised, first pull request merged, org chosen) are ticked when the plan arrives, with no study time counted. Daily time grows by what the goal's busiest stretch needs (45 minutes a study day), so course finish dates stay where they were; **Keep my old hours** on Today undoes that. Updating from the first version of the plan keeps any task you logged work on and doesn't add time again. Ticking a GSoC task asks for no rating and creates no revisions. Change a milestone's dates or a task's minutes in Courses → GSoC 2027; pause the goal with its switch in Settings → Course allocation. The SigmaX GSoC recording becomes the first watch task (its first 35 must-watch minutes) instead of 2 h 51 min of Java DSA; if you already watched all of it, its two later parts are ticked too.
 
-## Update from Apna College (recommended)
+## Update from Apna College: daily routine
 
-**Courses → Update from Apna College** brings in your lecture lists and progress, and you repeat it each day:
+1. **Once:** in StudyFlow, Courses → **Update from Apna College** → drag **StudyFlow: copy progress** to Safari's Favorites bar (or **Copy code** and paste it into an existing bookmark's address).
+2. **Daily:** on apnacollege.in (logged in) click the bookmark, then in StudyFlow tap **Apna progress last updated … — Update now** on Today → **Paste → Apply**.
 
-1. **Once:** drag **StudyFlow: copy progress** from that screen to Safari's Favorites bar.
-2. **Daily:** open apnacollege.in in Safari while logged in, click the bookmark, then in StudyFlow tap **Paste → Apply**.
-
-The bookmark reads the same course outline the Apna College course player uses: section and lecture titles, video lengths, and for each lecture whether it's completed, the seconds you spent and when. It reads no name, email or password, and sends nothing anywhere: the data goes to your clipboard and then into StudyFlow on your device.
-
-- **First import:** lectures you already finished count as *done before StudyFlow*. They get 7- and 30-day revisions, and no time is logged.
-- **Later imports:** lectures you finish are logged on the day you finished them, with your real minutes, and the plan is rebuilt.
-- **What's imported:** videos become lectures, and tests/quizzes become problems. PDFs, embeds and certificates are skipped.
-- **Sections:** welcome, live-session, feedback and "upcoming" sections are skipped by default. You can change which StudyFlow course each section feeds in the preview.
-- **Re-importing is safe:** nothing is duplicated, and lectures you deleted in StudyFlow stay deleted.
+- **First import:** finished lectures count as *done before StudyFlow* (no time; revisions start at the 7-day review).
+- **Later imports:** newly finished lectures are logged on the day Apna says, with your real minutes (capped at 3× the video length). A video counts as done when Apna marks it complete, or when you've watched 90% of it.
+- **What's imported:** videos become lectures, tests/quizzes become problems; PDFs, embeds and certificates are skipped. Welcome, Telegram, certificate, feedback, mentorship-session, upcoming and installation sections are skipped by default; change any section's course in the preview.
+- **Re-importing is safe:** nothing is duplicated, and topics you deleted stay deleted.
 
 ## Course data by hand
 
@@ -130,7 +132,8 @@ Then open your current lecture (e.g. Merge Sort) and tap **Done up to here** to 
 ## Project layout
 
 ```
-src/engine/      scheduler, derived state, analytics, CSV, Apna import (pure TS, tested)
+src/engine/      planner (scheduler, revisions, derive), Apna import, bookmark, GSoC goal, backup, analytics, CSV (pure TS, tested)
+src/lib/         app updates, calendar export, widget script
 src/db.ts        IndexedDB schema (Dexie)
 src/store.ts     every write goes through here and is queued for sync
 src/sync.ts      Supabase push/pull, auth, widget feed

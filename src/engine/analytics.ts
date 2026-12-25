@@ -1,8 +1,8 @@
 import { addDays, diffDays, range, startOfMonth, startOfWeek } from './dates';
-import { stageGap, type Derived, live, sortLogs } from './derive';
+import { type Derived, live, sortLogs } from './derive';
+import { nextRevision } from './revisions';
 import { capacityFor } from './scheduler';
 import type { Dataset, ISODate, RevisionStage } from './types';
-import { REVISION_STAGES } from './types';
 
 export function minutesByDate(ds: Dataset): Map<ISODate, number> {
   const m = new Map<ISODate, number>();
@@ -135,22 +135,19 @@ export function revisionStats(d: Derived, todayDate: ISODate): RevisionStats {
   let onTime = 0;
   for (const ts of d.topics.values()) {
     if (!ts.watchedOn) continue;
-    const skipEarly = ts.backfilled && !ts.revisionsDone.D0 && !ts.revisionsDone.D1;
-    const stages: RevisionStage[] = skipEarly ? ['D7', 'D30'] : REVISION_STAGES;
-    let base = ts.watchedOn;
-    for (let i = 0; i < stages.length; i++) {
-      const stage = stages[i];
-      const dueDate = i === 0 ? ts.watchedOn : addDays(base, stageGap(stage, ts.weak));
-      if (dueDate > todayDate) break;
+    const light = !!d.tracks.get(ts.topic.trackId)?.track.syllabusFirst;
+    const open = d.syllabusOpen.has(ts.topic.trackId);
+    const sofar: Partial<Record<RevisionStage, ISODate>> = {};
+    for (let guard = 0; guard < 4; guard++) {
+      const nx = nextRevision({ finishedOn: ts.watchedOn, backfilled: ts.backfilled, done: sofar, weak: ts.weak, light });
+      if (!nx || nx.due > todayDate) break;
+      if (open && (nx.stage === 'D30' || ts.backfilled)) break; // held for the final revision
       due++;
-      const doneOn = ts.revisionsDone[stage];
-      if (doneOn) {
-        done++;
-        if (diffDays(doneOn, dueDate) <= 1) onTime++;
-        base = doneOn;
-      } else {
-        break; // later stages are not due until this one is done
-      }
+      const doneOn = ts.revisionsDone[nx.stage];
+      if (!doneOn) break; // later stages are not due until this one is done
+      done++;
+      if (diffDays(doneOn, nx.due) <= 1) onTime++;
+      sofar[nx.stage] = doneOn;
     }
   }
   return { due, done, onTime, rate: due ? done / due : 1, onTimeRate: due ? onTime / due : 1 };

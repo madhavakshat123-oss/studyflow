@@ -120,7 +120,7 @@ export interface Settings extends SyncMeta {
   deadlineCap?: number; // max share of a day that deadline-paced goal work may take (default 0.5)
   syllabusFirstSet?: boolean; // "syllabus first" was switched on for Java DSA once
   syllabusFirstAuto?: boolean; // Java DSA set to syllabus first automatically, light revision (26 Dec 2026)
-  replanV1?: boolean; // the one fresh replan of 25 Dec 2026 has run
+  replanV1?: boolean; // kept for old backups; no longer used
 }
 
 export interface PlanHistory {
@@ -161,6 +161,10 @@ export interface PlannedTask {
   overdueDays: number;
   carriedFrom?: ISODate;
   reason: string;
+  /** A short extra review (no stage): ticking it doesn't move the topic's revision chain. */
+  recap?: boolean;
+  /** Part of a syllabus-first course's final revision. */
+  final?: boolean;
 }
 
 export interface DayPlan {

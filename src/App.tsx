@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from './state';
+import { updateNow, useUpdateStatus } from './lib/updates';
 import { Icon } from './ui/components';
 import { Courses } from './views/Courses';
 import { Insights } from './views/Insights';
@@ -69,6 +70,7 @@ export function App() {
         </div>
       </nav>
       <main className="main">
+        <UpdateBanner />
         {route === 'today' && <Today go={go} />}
         {route === 'plan' && <Plan />}
         {route === 'courses' && <Courses />}
@@ -89,6 +91,19 @@ export function App() {
         ))}
       </nav>
       {logging && <QuickLog onClose={() => setLogging(false)} />}
+    </div>
+  );
+}
+
+function UpdateBanner() {
+  const { status } = useUpdateStatus();
+  if (status !== 'ready' && status !== 'updating') return null;
+  return (
+    <div className="update-banner" role="status">
+      <span>New version ready</span>
+      <button className="btn primary sm" disabled={status === 'updating'} onClick={() => void updateNow()}>
+        {status === 'updating' ? 'Updating…' : 'Update now'}
+      </button>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { ImportBackupButton } from './BackupImport';
 import { useState } from 'react';
 import { fmtMinutes } from '../engine/dates';
 import { useApp } from '../state';
@@ -44,6 +45,13 @@ export function Onboarding() {
           <button className="btn ghost block" style={{ marginTop: 8 }} onClick={() => setStep(9)}>
             I already use StudyFlow on another device
           </button>
+          <div className="card" style={{ marginTop: 12, background: 'var(--card-2)' }}>
+            <div className="small" style={{ fontWeight: 600 }}>Used StudyFlow before? No data here yet — Import a backup</div>
+            <p className="tiny muted" style={{ margin: '4px 0 8px' }}>
+              A Safari “Add to Dock” app has its own storage, separate from Safari tabs, so a newly added one starts empty. Importing your latest backup brings back your courses, progress and hours.
+            </p>
+            <ImportBackupButton label="Import a backup" />
+          </div>
         </>
       )}
       {step === 9 && (

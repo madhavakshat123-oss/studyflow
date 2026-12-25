@@ -13,14 +13,24 @@ try {
 }
 const BUILD = `${commit} · ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })} IST`;
 
+// version.json lets an open app notice a new deploy (see src/lib/updates.ts).
+const versionFile = {
+  name: 'studyflow-version',
+  generateBundle(this: { emitFile: (f: { type: 'asset'; fileName: string; source: string }) => void }) {
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD }) });
+  },
+};
+
 // Relative base so the same build works at https://<user>.github.io/<repo>/ or any host.
 export default defineConfig({
   base: './',
   define: { __BUILD__: JSON.stringify(BUILD) },
   plugins: [
     react(),
+    versionFile,
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false, // registered in src/lib/updates.ts
       includeAssets: ['favicon.png', 'apple-touch-icon.png', 'icon.svg'],
       manifest: {
         name: 'StudyFlow',
@@ -40,7 +50,10 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'],
         navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/version\.json/],
         cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
       },
     }),
   ],
