@@ -15,6 +15,7 @@ export function defaultTracks(now: number): Track[] {
       targetDate: null,
       active: true,
       mastery: { implement: true, practice: true },
+      syllabusFirst: true,
       updatedAt: now,
     },
     {

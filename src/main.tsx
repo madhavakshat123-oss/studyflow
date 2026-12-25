@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
 import { AppProvider } from './state';
-import { ensureGsocGoal, ensureSeed } from './store';
+import { ensureGsocGoal, ensureSeed, ensureSyllabusFirst } from './store';
 import { startSync } from './sync';
 import { ToastHost } from './ui/components';
 import './styles.css';
@@ -15,6 +15,7 @@ async function boot() {
   void navigator.storage?.persist?.();
   await ensureSeed();
   await ensureGsocGoal().catch(() => false);
+  await ensureSyllabusFirst().catch(() => false);
   void startSync();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

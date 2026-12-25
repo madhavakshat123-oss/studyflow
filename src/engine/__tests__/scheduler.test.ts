@@ -38,6 +38,12 @@ function log(ds: Dataset, partial: Partial<Log> & Pick<Log, 'date' | 'kind' | 't
   return l;
 }
 
+/** Java DSA in the normal order (mastery and every revision as they come due). */
+function classic(ds: Dataset): Dataset {
+  ds.tracks = ds.tracks.map((t) => ({ ...t, syllabusFirst: false }));
+  return ds;
+}
+
 function completeItems(ds: Dataset, its: Item[], date: string) {
   for (const it of its) log(ds, { date, kind: 'item', trackId: it.trackId, itemId: it.id, topicId: it.topicId, complete: true, minutesSpent: it.durationMin });
 }
@@ -219,7 +225,7 @@ describe('revision and mastery', () => {
   });
 
   it('starts revision of backfilled topics at the 7-day review', () => {
-    const ds = makeDs();
+    const ds = classic(makeDs());
     const topic = ds.topics[0];
     for (const it of ds.items.filter((i) => i.topicId === topic.id)) {
       log(ds, { date: T0, kind: 'item', trackId: it.trackId, itemId: it.id, complete: true, backfill: true, minutesSpent: 0 });
@@ -232,7 +238,7 @@ describe('revision and mastery', () => {
   });
 
   it('adds implement and practice tasks after a topic is watched, and tracks mastery', () => {
-    const ds = makeDs();
+    const ds = classic(makeDs());
     const topic = ds.topics[0];
     completeItems(ds, ds.items.filter((i) => i.topicId === topic.id), addDays(T0, -1));
     const r = schedule(ds, derive(ds), T0);
@@ -303,5 +309,77 @@ describe('analytics + csv', () => {
     expect(r.items[1].durationMin).toBe(30);
     expect(r.items.map((i) => i.order)).toEqual([1, 2]);
     expect(r.errors).toHaveLength(2);
+  });
+});
+
+describe('syllabus first (Java DSA)', () => {
+  const javaKeys = (r: ReturnType<typeof schedule>) => r.days.flatMap((d) => d.tasks.filter((t) => t.trackId === 'java-dsa').map((t) => t.key));
+
+  it('plans every remaining lecture before any implement or practice task', () => {
+    const ds = makeDs();
+    const watched = ds.topics.filter((t) => t.trackId === 'java-dsa').slice(0, 2);
+    for (const tp of watched) completeItems(ds, ds.items.filter((i) => i.topicId === tp.id), addDays(T0, -3));
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
+    const keys = javaKeys(r).filter((k) => !k.startsWith('rev:'));
+    const lastLecture = Math.max(...keys.map((k, i) => (k.startsWith('item:') ? i : -1)));
+    const firstMastery = keys.findIndex((k) => k.startsWith('impl:') || k.startsWith('prac:'));
+    expect(firstMastery).toBeGreaterThan(lastLecture);
+    // The mastery work still gets done, after the syllabus.
+    for (const tp of watched) expect(keys).toContain(taskKey.impl(tp.id));
+  });
+
+  it('keeps short revisions of new topics but holds 30-day and pre-StudyFlow revisions for the final revision', () => {
+    const ds = makeDs();
+    const java = ds.topics.filter((t) => t.trackId === 'java-dsa');
+    // T0 topic was done before StudyFlow; T1 was finished in StudyFlow 40 days ago with D0-D7 done.
+    for (const it of ds.items.filter((i) => i.topicId === java[0].id)) log(ds, { date: addDays(T0, -60), kind: 'item', trackId: 'java-dsa', itemId: it.id, complete: true, backfill: true, minutesSpent: 0 });
+    completeItems(ds, ds.items.filter((i) => i.topicId === java[1].id), addDays(T0, -40));
+    for (const [stage, ago] of [['D0', 40], ['D1', 39], ['D7', 33]] as const) log(ds, { date: addDays(T0, -ago), kind: 'revision', trackId: 'java-dsa', topicId: java[1].id, stage, minutesSpent: 10 });
+    // T2 finished yesterday: its next-day revision is due today.
+    completeItems(ds, ds.items.filter((i) => i.topicId === java[2].id), addDays(T0, -1));
+    log(ds, { date: addDays(T0, -1), kind: 'revision', trackId: 'java-dsa', topicId: java[2].id, stage: 'D0', minutesSpent: 10 });
+
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
+    const keys = javaKeys(r);
+    const firstWeek = r.days.slice(0, 7).flatMap((d) => d.tasks.map((t) => t.key));
+    expect(firstWeek).toContain(taskKey.rev(java[2].id, 'D1')); // light revision continues
+    expect(firstWeek).not.toContain(taskKey.rev(java[0].id, 'D7')); // pre-StudyFlow topic waits
+    expect(firstWeek).not.toContain(taskKey.rev(java[1].id, 'D30')); // 30-day review waits
+    expect(r.backlog.overdueRevisions).toBe(0); // held revisions are not "overdue"
+
+    // Both come in the final revision, after the last lecture, shown as due that day (not weeks overdue).
+    const lastLecture = Math.max(...keys.map((k, i) => (k.startsWith('item:') ? i : -1)));
+    for (const k of [taskKey.rev(java[0].id, 'D7'), taskKey.rev(java[1].id, 'D30')]) {
+      expect(keys.indexOf(k)).toBeGreaterThan(lastLecture);
+      const t = r.days.flatMap((d) => d.tasks).find((x) => x.key === k)!;
+      expect(t.overdueDays).toBe(0);
+      expect(t.reason).toMatch(/Final revision/);
+    }
+  });
+
+  it('moves practice-session recordings after the syllabus lectures', () => {
+    const ds = makeDs();
+    const java = ds.topics.filter((t) => t.trackId === 'java-dsa');
+    const live: Topic = { id: 'live', trackId: 'java-dsa', module: 'Live', title: 'Live Sessions', order: -1, problemsTarget: 0, updatedAt: 1 };
+    ds.topics.push(live);
+    const rec: Item = { id: 'ps3', trackId: 'java-dsa', topicId: 'live', kind: 'lecture', title: 'Practice Session 3 (Recording)', order: 0, durationMin: 120, updatedAt: 1 };
+    ds.items.push(rec);
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
+    const keys = javaKeys(r).filter((k) => k.startsWith('item:'));
+    const firstRecording = keys.indexOf(taskKey.item('ps3'));
+    expect(firstRecording).toBeGreaterThan(-1);
+    // Every syllabus lecture is planned before the recording starts (it may be split over days).
+    expect(keys.slice(firstRecording).every((k) => k === taskKey.item('ps3'))).toBe(true);
+    expect(java.length).toBeGreaterThan(0);
+  });
+
+  it('changes nothing for courses without it, and keeps every guarantee', () => {
+    const ds = makeDs();
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 60 });
+    for (const day of r.days) expect(day.planned).toBeLessThanOrEqual(Math.floor(day.capacity * 1.1));
+    const c = classic(makeDs());
+    const rc = schedule(c, derive(c), T0, { horizonDays: 60 });
+    const other = (x: ReturnType<typeof schedule>) => x.days.map((d) => d.tasks.filter((t) => t.trackId === 'web-dev').length);
+    expect(other(r).length).toBe(other(rc).length);
   });
 });

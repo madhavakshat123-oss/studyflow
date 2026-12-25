@@ -366,6 +366,16 @@ export async function ensureGsocGoal(): Promise<boolean> {
   return true;
 }
 
+/** Switch Java DSA to "syllabus first" once (you asked for it on 25 Dec 2026); the toggle in Courses stays yours. */
+export async function ensureSyllabusFirst(): Promise<boolean> {
+  const s = await db.settings.get('settings');
+  if (!s || s.syllabusFirstSet) return false;
+  const java = await db.tracks.get('java-dsa');
+  if (java && !java.deleted && java.syllabusFirst === undefined) await saveTrack('java-dsa', { syllabusFirst: true });
+  await saveSettings({ syllabusFirstSet: true });
+  return true;
+}
+
 /** Undo the extra daily time the GSoC goal added (the goal stays). */
 export async function keepOldGsocHours() {
   const s = (await db.settings.get('settings'))!;

@@ -249,7 +249,20 @@ function TrackDetail({ track, onBack }: { track: Track; onBack: () => void }) {
               </button>
             </div>
           </label>
+          <label className="field">
+            <span>Order</span>
+            <div className="chips" style={{ minHeight: 40, alignItems: 'center' }}>
+              <button className={`chip ${track.syllabusFirst ? 'accent' : ''}`} style={{ border: 0 }} onClick={() => void saveTrack(track.id, { syllabusFirst: !track.syllabusFirst })}>
+                Syllabus first
+              </button>
+            </div>
+          </label>
         </div>
+        {track.syllabusFirst && (
+          <p className="small muted" style={{ marginBottom: 0 }}>
+            Lectures come first. Short revisions of topics you finish now (same day, next day, 7 days) continue. Implement and practice tasks, practice-session recordings, 30-day revisions and revisions of topics done before StudyFlow wait for the final revision, which starts the day the last lecture is done.
+          </p>
+        )}
         {track.targetDate && eta && (
           <p className="small" style={{ marginBottom: 0, color: eta > track.targetDate ? '#ff6961' : '#30d158' }}>
             {eta > track.targetDate

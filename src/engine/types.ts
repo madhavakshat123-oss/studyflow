@@ -28,6 +28,10 @@ export interface Track extends SyncMeta {
   /** A goal (e.g. GSoC 2027) made of tasks with milestone dates: no revisions,
    *  ratings or mastery steps; its time comes from its deadlines, not a share. */
   goal?: boolean;
+  /** Finish the syllabus first: lectures come before mastery tasks and practice-session
+   *  recordings, and 30-day plus pre-StudyFlow revisions wait for the final revision,
+   *  which starts once every lecture is done. Short revisions of new topics continue. */
+  syllabusFirst?: boolean;
 }
 
 export interface Topic extends SyncMeta {
@@ -114,6 +118,7 @@ export interface Settings extends SyncMeta {
   gsocPrevWeekdayMinutes?: number[]; // daily hours before the GSoC goal added time
   gsocNoticeSeen?: boolean;
   deadlineCap?: number; // max share of a day that deadline-paced goal work may take (default 0.5)
+  syllabusFirstSet?: boolean; // "syllabus first" was switched on for Java DSA once
 }
 
 export interface PlanHistory {

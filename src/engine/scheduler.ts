@@ -21,6 +21,9 @@ import { REVISION_STAGES } from './types';
  *   5. course time: each slot goes to the course furthest below its weekly
  *      share (weights), with a weekly minimum so every course keeps moving
  *   6. same-day revision for a topic finished that day, inside the tolerance
+ * A "syllabus first" course queues its lectures before its mastery tasks and
+ * practice-session recordings, and holds its 30-day and pre-StudyFlow revisions
+ * until no lecture is left; then they all come due as the final revision.
  * Simulation continues past the horizon to project completion dates.
  */
 
@@ -37,7 +40,11 @@ interface QTask {
   start?: ISODate; // not before this day (milestone start)
   due?: ISODate; // finish by this day (milestone due date or course target)
   milestone?: string;
+  syllabus?: boolean; // a syllabus lecture of a "syllabus first" course
 }
+
+/** Recordings that practise or revisit the course rather than teach new syllabus. */
+export const EXTRA_SESSION = /\b(practice|revision|doubt)[- ]?sessions?\b|\blive sessions?\b/i;
 
 interface RevTask {
   key: string;
@@ -178,6 +185,9 @@ export function schedule(
 
   for (const t of tracks) {
     const q: QTask[] = [];
+    // Syllabus first: mastery work and practice-session recordings wait until every lecture is done.
+    const later: QTask[] = [];
+    const extra = t.syllabusFirst ? later : q;
     const items = d.itemsByTrack.get(t.id) ?? [];
     for (const tp of d.topicsByTrack.get(t.id) ?? []) topicOrder.set(tp.id, orderCounter++);
     // Mastery work for topics already watched goes first: it is the oldest.
@@ -185,7 +195,7 @@ export function schedule(
     // large backfill can't block new lectures; their mastery is logged by hand.
     for (const tp of d.topicsByTrack.get(t.id) ?? []) {
       const ts = d.topics.get(tp.id);
-      if (ts?.watched && !ts.backfilled) q.push(...masteryTasks(tp.id));
+      if (ts?.watched && !ts.backfilled) extra.push(...masteryTasks(tp.id));
     }
     const lastIdx = new Map<string, number>();
     items.forEach((it, i) => lastIdx.set(it.topicId, i));
@@ -194,7 +204,9 @@ export function schedule(
       if (!is.done) {
         const tp = d.topics.get(it.topicId)?.topic;
         const tm = timing(t, it.topicId);
-        q.push({
+        const isExtra = !!t.syllabusFirst && EXTRA_SESSION.test(`${tp?.title ?? ''} ${it.title}`);
+        (isExtra ? later : q).push({
+          syllabus: !!t.syllabusFirst && !isExtra,
           key: taskKey.item(it.id),
           type: 'item',
           trackId: t.id,
@@ -209,11 +221,35 @@ export function schedule(
         topicPending.set(it.topicId, (topicPending.get(it.topicId) ?? 0) + 1);
       }
       if (lastIdx.get(it.topicId) === i && !d.topics.get(it.topicId)?.watched) {
-        q.push(...masteryTasks(it.topicId));
+        extra.push(...masteryTasks(it.topicId));
       }
     });
+    q.push(...later);
     queues.set(t.id, q);
   }
+
+  // Syllabus first: 30-day and pre-StudyFlow revisions wait for the final revision,
+  // which starts once the course has no syllabus lectures left.
+  const syllabusOpen = new Set<string>();
+  const finalRevision = new Set<string>(); // revision keys released for the final revision
+  const finalKind = (r: { topicId: string; stage: RevisionStage }) => r.stage === 'D30' || !!d.topics.get(r.topicId)?.backfilled;
+  const refreshSyllabusOpen = (date?: ISODate) => {
+    for (const t of tracks) {
+      if (!t.syllabusFirst) continue;
+      const open = queues.get(t.id)!.some((x) => x.syllabus);
+      if (open) syllabusOpen.add(t.id);
+      else if (syllabusOpen.delete(t.id) && date) {
+        // The last lecture is done: everything held becomes due now, in syllabus order.
+        for (const r of revs) {
+          if (r.trackId !== t.id || !finalKind(r)) continue;
+          finalRevision.add(r.key);
+          if (r.due < date) r.due = date;
+        }
+      }
+    }
+  };
+  refreshSyllabusOpen();
+  const heldForFinal = (r: { topicId: string; trackId: string; stage: RevisionStage }) => syllabusOpen.has(r.trackId) && finalKind(r);
 
   // ---------- revisions ----------
   const revs: RevTask[] = [];
@@ -232,7 +268,7 @@ export function schedule(
     });
   };
   for (const ts of d.topics.values()) if (ts.next) addRev(ts.topic.id, ts.next.stage, ts.next.due);
-  const overdueRevisions = revs.filter((r) => r.due < todayDate).length;
+  const overdueRevisions = revs.filter((r) => r.due < todayDate && !heldForFinal(r)).length;
 
   for (const [key, date] of firstPlanned) {
     if (isTaskDone(key, d)) continue;
@@ -282,6 +318,7 @@ export function schedule(
   for (let i = 0; i < maxDays; i++) {
     if (i >= horizon && queuesEmpty()) break;
     const date = addDays(todayDate, i);
+    refreshSyllabusOpen(date);
     if (weekStartOf(date) !== weekStart) {
       weekStart = weekStartOf(date);
       plannedWeek.clear();
@@ -352,9 +389,11 @@ export function schedule(
 
     const placeRevision = (r: RevTask, reasonPrefix = '') => {
       const m = st.revisionMinutes[r.stage];
-      const late = diffDays(date, r.due);
-      const when = late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : 'due today';
-      place(r, m, `${reasonPrefix}${STAGE_LABEL[r.stage]} revision, ${when}. Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.`);
+      const isFinal = finalRevision.has(r.key);
+      const late = isFinal ? 0 : diffDays(date, r.due);
+      const when = late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : isFinal ? 'next in the final revision' : 'due today';
+      const final = isFinal ? 'Final revision: every lecture of this course is done, so the revisions held back come now, in syllabus order, a few a day. ' : '';
+      place(r, m, `${reasonPrefix}${final}${STAGE_LABEL[r.stage]} revision, ${when}. Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.`, isFinal ? { overdueDays: 0 } : {});
       revs.splice(revs.indexOf(r), 1);
       const idx = REVISION_STAGES.indexOf(r.stage);
       if (idx < REVISION_STAGES.length - 1) {
@@ -388,7 +427,7 @@ export function schedule(
       const budget = Math.min(cap, Math.max(cap * st.revisionCap, minRev));
       let revUsed = 0;
       const due = revs
-        .filter((r) => r.due <= date && !pinnedLater(r.key, date))
+        .filter((r) => r.due <= date && !pinnedLater(r.key, date) && !heldForFinal(r))
         .sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
       for (const r of due) {
         const m = st.revisionMinutes[r.stage];
