@@ -1,3 +1,4 @@
+import { BUILD } from '../lib/updates';
 import { ImportBackupButton } from './BackupImport';
 import { useState } from 'react';
 import { fmtMinutes } from '../engine/dates';
@@ -52,6 +53,9 @@ export function Onboarding() {
             </p>
             <ImportBackupButton label="Import a backup" />
           </div>
+          <p className="tiny faint" style={{ textAlign: 'center', marginTop: 12 }}>
+            Version <span className="num">{BUILD}</span>
+          </p>
         </>
       )}
       {step === 9 && (
