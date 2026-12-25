@@ -340,12 +340,28 @@ describe('syllabus first (Java DSA)', () => {
     for (const day of r.days) {
       if (day.date >= done) break;
       const revs = day.tasks.filter((t) => t.trackId === 'java-dsa' && t.type === 'revision');
-      expect(revs.every((t) => t.stage === 'D7')).toBe(true);
-      expect(revs.reduce((n, t) => n + t.minutes, 0)).toBeLessThanOrEqual(Math.max(Math.floor(day.capacity * 0.1), ds.settings.revisionMinutes.D30));
+      // 7-day reviews, or a quick recap on days with nothing else to revise; never a same-day or 30-day one.
+      expect(revs.every((t) => t.stage === 'D7' || (t.stage === 'D1' && /Quick recap/.test(t.reason)))).toBe(true);
+      expect(revs.reduce((n, t) => n + t.minutes, 0)).toBeLessThanOrEqual(Math.max(Math.floor(day.capacity * 0.1), ds.settings.revisionMinutes.D7));
     }
     // Each finished topic still gets its light review before the syllabus is done.
     const early = r.days.filter((d) => d.date < done).flatMap((d) => d.tasks).filter((t) => t.type === 'revision' && t.trackId === 'java-dsa');
     expect(early.some((t) => t.topicId === java[0].id)).toBe(true);
+  });
+
+  it('plans some revision every study day while lectures remain', () => {
+    const ds = makeDs({ topicsPerTrack: 20 });
+    const java = ds.topics.filter((t) => t.trackId === 'java-dsa');
+    for (const tp of java.slice(0, 6)) for (const it of ds.items.filter((i) => i.topicId === tp.id)) log(ds, { date: addDays(T0, -60), kind: 'item', trackId: 'java-dsa', itemId: it.id, complete: true, backfill: true, minutesSpent: 0 });
+    completeItems(ds, ds.items.filter((i) => i.topicId === java[6].id), addDays(T0, -2));
+    const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
+    const done = r.syllabusDone.get('java-dsa')!;
+    for (const day of r.days) {
+      if (day.date >= done || day.capacity === 0) continue;
+      const revs = day.tasks.filter((t) => t.trackId === 'java-dsa' && t.type === 'revision');
+      expect(revs.length).toBeGreaterThan(0);
+      expect(revs.every((t) => t.stage !== 'D30')).toBe(true);
+    }
   });
 
   it('switches the course time to the full revision by itself when the last lecture is done', () => {
@@ -379,15 +395,20 @@ describe('syllabus first (Java DSA)', () => {
     const r = schedule(ds, derive(ds), T0, { horizonDays: 400 });
     const keys = javaKeys(r);
     const firstWeek = r.days.slice(0, 7).flatMap((d) => d.tasks.map((t) => t.key));
-    expect(firstWeek).not.toContain(taskKey.rev(java[2].id, 'D1')); // light: no next-day review
+    // Light: no scheduled next-day review (a quick recap may use that slot on a day with nothing else).
+    const d1 = r.days.slice(0, 7).flatMap((d) => d.tasks).find((t) => t.key === taskKey.rev(java[2].id, 'D1'));
+    if (d1) expect(d1.reason).toMatch(/Quick recap/);
     expect(firstWeek).toContain(taskKey.rev(java[2].id, 'D7')); // one review about a week after the topic
-    expect(firstWeek).not.toContain(taskKey.rev(java[0].id, 'D7')); // pre-StudyFlow topic waits
     expect(firstWeek).not.toContain(taskKey.rev(java[1].id, 'D30')); // 30-day review waits
     expect(r.backlog.overdueRevisions).toBe(0); // held revisions are not "overdue"
+    // The pre-StudyFlow topic is revised early as a daily short review, not shown as overdue.
+    const daily = r.days.slice(0, 7).flatMap((d) => d.tasks).find((t) => t.key === taskKey.rev(java[0].id, 'D7'));
+    expect(daily?.reason).toMatch(/every day/);
+    expect(daily?.overdueDays ?? 0).toBe(0);
 
-    // Both come in the final revision, after the last lecture, shown as due that day (not weeks overdue).
+    // 30-day reviews come in the final revision, after the last lecture, shown as due that day (not weeks overdue).
     const lastLecture = Math.max(...keys.map((k, i) => (k.startsWith('item:') ? i : -1)));
-    for (const k of [taskKey.rev(java[0].id, 'D7'), taskKey.rev(java[1].id, 'D30')]) {
+    for (const k of [taskKey.rev(java[0].id, 'D30'), taskKey.rev(java[1].id, 'D30')]) {
       expect(keys.indexOf(k)).toBeGreaterThan(lastLecture);
       const t = r.days.flatMap((d) => d.tasks).find((x) => x.key === k)!;
       expect(t.overdueDays).toBe(0);

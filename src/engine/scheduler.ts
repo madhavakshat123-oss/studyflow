@@ -239,6 +239,9 @@ export function schedule(
   const finalKind = (r: { topicId: string; stage: RevisionStage }) => r.stage === 'D30' || !!d.topics.get(r.topicId)?.backfilled;
   const syllabusDone = new Map<string, ISODate>();
   const LIGHT_REVISION_SHARE = 0.1;
+  const finishedOn = new Map<string, ISODate>(); // topics finished, real or planned
+  for (const ts of d.topics.values()) if (ts.watchedOn) finishedOn.set(ts.topic.id, ts.watchedOn);
+  const recapped = new Set<string>();
   const refreshSyllabusOpen = (date?: ISODate) => {
     for (const t of tracks) {
       if (!t.syllabusFirst) continue;
@@ -385,6 +388,7 @@ export function schedule(
         const left = (topicPending.get(q.topicId) ?? 0) - 1;
         topicPending.set(q.topicId, left);
         if (left === 0 && milestones.has(q.topicId)) milestones.set(q.topicId, date);
+        if (left === 0) finishedOn.set(q.topicId, date);
         const ts = d.topics.get(q.topicId);
         if (left === 0 && ts && !ts.watched) {
           // Continue from any revision already logged, so a ticked revision never comes back.
@@ -394,17 +398,19 @@ export function schedule(
       }
     };
 
-    const placeRevision = (r: RevTask, reasonPrefix = '') => {
+    const placeRevision = (r: RevTask, reasonPrefix = '', opts: { daily?: boolean } = {}) => {
       const m = st.revisionMinutes[r.stage];
       const isFinal = finalRevision.has(r.key);
-      const late = isFinal ? 0 : diffDays(date, r.due);
-      const when = late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : isFinal ? 'next in the final revision' : 'due today';
+      const late = isFinal || opts.daily ? 0 : diffDays(date, r.due);
+      const when = opts.daily ? 'today’s short review' : late > 0 ? `${late} day${late > 1 ? 's' : ''} overdue; the oldest revisions go first` : isFinal ? 'next in the final revision' : 'due today';
       const tr = trackById.get(r.trackId);
       const final = isFinal ? `Final revision: every ${tr?.short ?? ''} lecture is done, so its time now goes to the revisions held back, in syllabus order. ` : '';
-      const about = tr?.syllabusFirst && syllabusOpen.has(r.trackId)
-        ? `Light revision while you cover the ${tr.short} syllabus: one short review about a week after each topic, at most ${Math.round(LIGHT_REVISION_SHARE * 100)}% of a day, so you don't forget it. The full revision starts automatically after the last lecture.`
-        : 'Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.';
-      place(r, m, `${reasonPrefix}${final}${STAGE_LABEL[r.stage]} revision, ${when}. ${about}`, isFinal ? { overdueDays: 0 } : {});
+      const about = opts.daily && tr
+        ? `While you cover the ${tr.short} syllabus you revise a little every day: one earlier topic, oldest first, so you don't forget it. The full revision starts automatically after the last lecture.`
+        : tr?.syllabusFirst && syllabusOpen.has(r.trackId)
+          ? `Light revision while you cover the ${tr.short} syllabus: one short review about a week after each topic, at most ${Math.round(LIGHT_REVISION_SHARE * 100)}% of a day, so you don't forget it. The full revision starts automatically after the last lecture.`
+          : 'Spaced reviews at day 0, 1, 7 and 30 fix the topic in long-term memory.';
+      place(r, m, `${reasonPrefix}${final}${STAGE_LABEL[r.stage]} revision, ${when}. ${about}`, isFinal || opts.daily ? { overdueDays: 0 } : {});
       revs.splice(revs.indexOf(r), 1);
       const idx = REVISION_STAGES.indexOf(r.stage);
       if (idx < REVISION_STAGES.length - 1) {
@@ -443,7 +449,7 @@ export function schedule(
       const W = tracks.filter((t) => sharedTrack(t)).reduce((s, t) => s + t.weight, 0) || 1;
       const ownUsed = new Map<string, number>();
       const ownBudget = (t: Track) =>
-        syllabusOpen.has(t.id) ? Math.max(Math.floor(cap * LIGHT_REVISION_SHARE), minRev) : Math.max(Math.floor((cap * t.weight) / W), minRev);
+        syllabusOpen.has(t.id) ? Math.max(Math.floor(cap * LIGHT_REVISION_SHARE), st.revisionMinutes.D7) : Math.max(Math.floor((cap * t.weight) / W), minRev);
       const due = revs
         .filter((r) => r.due <= date && !pinnedLater(r.key, date) && !heldForFinal(r))
         .sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
@@ -464,6 +470,43 @@ export function schedule(
         }
         if (revUsed + m > budget) continue;
         placeRevision(r);
+        revUsed += m;
+      }
+      // Syllabus first: a little revision every study day, even when no 7-day review
+      // is due: the oldest topic from before StudyFlow still waiting, else the next
+      // 7-day review a little early. 30-day reviews stay for the full revision, so
+      // every topic is revised once more at the end.
+      for (const t of tracks) {
+        if (!t.syllabusFirst || !syllabusOpen.has(t.id) || (ownUsed.get(t.id) ?? 0) > 0) continue;
+        const pool = revs.filter((r) => r.trackId === t.id && !pinnedLater(r.key, date));
+        const held = pool.filter((r) => finalKind(r) && r.stage !== 'D30').sort((a, b) => a.order - b.order || (a.due < b.due ? -1 : 1));
+        const early = pool.filter((r) => !finalKind(r)).sort((a, b) => (a.due === b.due ? a.order - b.order : a.due < b.due ? -1 : 1));
+        const pick = held[0] ?? early[0];
+        if (pick) {
+          const m = st.revisionMinutes[pick.stage];
+          if (used + m > cap || m > ownBudget(t)) continue;
+          placeRevision(pick, '', { daily: true });
+          ownUsed.set(t.id, m);
+          revUsed += m;
+          continue;
+        }
+        // Nothing left to revise early: a quick recap of the topic finished most recently
+        // (it uses the next-day review slot, which syllabus-first courses skip otherwise).
+        const recent = [...finishedOn.entries()]
+          .filter(([id, on]) => on <= date && d.topics.get(id)?.topic.trackId === t.id && !d.topics.get(id)?.revisionsDone.D1 && !recapped.has(id))
+          .sort((a, b) => (a[1] === b[1] ? (topicOrder.get(b[0]) ?? 0) - (topicOrder.get(a[0]) ?? 0) : a[1] < b[1] ? 1 : -1))[0];
+        if (!recent) continue;
+        const m = st.revisionMinutes.D1;
+        if (used + m > cap) continue;
+        const tp = d.topics.get(recent[0])!.topic;
+        recapped.add(tp.id);
+        place(
+          { key: taskKey.rev(tp.id, 'D1'), topicId: tp.id, trackId: t.id, stage: 'D1', due: date, title: `Revise ${tp.title}`, order: topicOrder.get(tp.id) ?? 0 },
+          m,
+          `Quick recap of a topic you finished recently. While you cover the ${t.short} syllabus you revise a little every day, so you don't forget it; the full revision starts automatically after the last lecture.`,
+          { overdueDays: 0 },
+        );
+        ownUsed.set(t.id, m);
         revUsed += m;
       }
     }

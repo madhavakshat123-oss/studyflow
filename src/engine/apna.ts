@@ -1,3 +1,4 @@
+import { EXTRA_SESSION } from './scheduler';
 import { isGsocSessionUnit } from './gsoc';
 import { toISO } from './dates';
 import type { Derived } from './derive';
@@ -143,6 +144,8 @@ export interface TrackSummary {
   newlyDone: number;
   doneBefore: number;
   minutesLogged: number;
+  /** Syllabus-first course: earlier lectures counted as done because you're past them. */
+  caughtUp?: number;
 }
 
 export interface ImportPlan {
@@ -184,6 +187,10 @@ export function planImport(
   let noDuration = 0;
   let skippedUnits = 0;
   const sum = (t: string) => (perTrack[t] ??= { newItems: 0, updatedItems: 0, newlyDone: 0, doneBefore: 0, minutesLogged: 0 });
+  // Syllabus-first courses continue from your furthest finished lecture: anything
+  // before it that isn't marked done (skipped, or watched elsewhere) counts as done.
+  const syllabusFirst = new Set(ds.tracks.filter((t) => !t.deleted && t.syllabusFirst).map((t) => t.id));
+  const path = new Map<string, { item: Item; topicId: string; done: boolean }[]>();
 
   for (const course of snap.courses) {
     for (const section of course.sections) {
@@ -264,6 +271,11 @@ export function planImport(
         }
 
         const done = existing ? d.items.get(existing.id)?.done : false;
+        if (syllabusFirst.has(trackId) && !EXTRA_SESSION.test(`${section.title} ${u.title}`)) {
+          const list = path.get(trackId) ?? [];
+          list.push({ item, topicId: topic.id, done: !!done || unitDone(u) });
+          path.set(trackId, list);
+        }
         if (unitDone(u) && !done) {
           let when = u.latestAt > 0 ? toISO(new Date(u.latestAt * 1000)) : todayDate;
           if (when > todayDate) when = todayDate;
@@ -279,6 +291,20 @@ export function planImport(
           }
         }
       }
+    }
+  }
+
+  for (const [trackId, list] of path) {
+    let furthest = -1;
+    list.forEach((x, i) => {
+      if (x.done) furthest = i;
+    });
+    for (let i = 0; i < furthest; i++) {
+      const x = list[i];
+      if (x.done) continue;
+      const remaining = d.items.get(x.item.id)?.remaining ?? x.item.durationMin;
+      logs.push({ date: since, kind: 'item', trackId, itemId: x.item.id, topicId: x.topicId, progressMin: remaining, complete: true, minutesSpent: 0, backfill: true, notes: 'Before your latest lecture' });
+      sum(trackId).caughtUp = (sum(trackId).caughtUp ?? 0) + 1;
     }
   }
 

@@ -151,7 +151,7 @@ export function ApnaImport({ onClose }: { onClose: () => void }) {
                   <div className="row-main">
                     <div className="row-title">{t.name}</div>
                     <div className="row-sub">
-                      {[s.newItems && `${s.newItems} new`, s.updatedItems && `${s.updatedItems} updated`, s.doneBefore && `${s.doneBefore} done before StudyFlow`, s.newlyDone && `${s.newlyDone} newly done (${fmtMinutes(s.minutesLogged)})`].filter(Boolean).join(' · ') || 'No changes'}
+                      {[s.newItems && `${s.newItems} new`, s.updatedItems && `${s.updatedItems} updated`, s.doneBefore && `${s.doneBefore} done before StudyFlow`, s.newlyDone && `${s.newlyDone} newly done (${fmtMinutes(s.minutesLogged)})`, s.caughtUp && `${s.caughtUp} earlier lecture${s.caughtUp === 1 ? '' : 's'} counted as done (you're past ${s.caughtUp === 1 ? 'it' : 'them'})`].filter(Boolean).join(' · ') || 'No changes'}
                     </div>
                   </div>
                 </div>
