@@ -349,6 +349,27 @@ describe('syllabus first (Java DSA)', () => {
     expect(early.some((t) => t.topicId === java[0].id)).toBe(true);
   });
 
+  it('gives Java DSA lectures every study day, even after a week of mostly Java', () => {
+    const ds = makeDs({ topicsPerTrack: 40, minutes: [345, 345, 345, 345, 345, 345, 345] });
+    const javaItems = ds.items.filter((i) => i.trackId === 'java-dsa');
+    // Monday to Thursday spent almost only on Java: the week's balance now favours the others.
+    for (let d = 0; d < 4; d++) completeItems(ds, javaItems.slice(d * 9, d * 9 + 9), addDays(T0, d));
+    const friday = addDays(T0, 4);
+    const r = schedule(ds, derive(ds), friday, { horizonDays: 21 });
+    for (const day of r.days) {
+      if (day.capacity === 0) continue;
+      const java = day.tasks.filter((t) => t.trackId === 'java-dsa');
+      expect(java.some((t) => t.type === 'item')).toBe(true);
+      // At least most of its 40% share of the day, and never far past it.
+      const mins = java.reduce((n, t) => n + t.minutes, 0);
+      expect(mins).toBeGreaterThanOrEqual(day.capacity * 0.4 - 40);
+      expect(mins).toBeLessThanOrEqual(day.capacity * 0.4 + 40);
+      expect(day.tasks.find((t) => t.trackId === 'java-dsa' && t.type === 'item')!.reason).toMatch(/comes first until its syllabus is done/);
+    }
+    // The other courses still get the rest of the day.
+    expect(r.days[0].tasks.some((t) => t.trackId !== 'java-dsa')).toBe(true);
+  });
+
   it('plans some revision every study day while lectures remain', () => {
     const ds = makeDs({ topicsPerTrack: 20 });
     const java = ds.topics.filter((t) => t.trackId === 'java-dsa');

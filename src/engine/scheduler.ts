@@ -591,6 +591,20 @@ export function schedule(
     }
 
     // 4. course time
+    // Syllabus first also means priority: until its last lecture the course gets at
+    // least its share of each day's course time, whatever the week's balance says.
+    // The share counts everything the course already has today (revisions too) and
+    // leaves out goal time, and a lecture never pushes it more than 10 minutes past it.
+    // The first lecture of the day always counts, so the course moves every day.
+    const goalToday = tracks.filter((t) => !sharedTrack(t)).reduce((s, t) => s + (dayTrack.get(t.id) ?? 0), 0);
+    const dayBase = Math.max(0, cap - goalToday);
+    const courseDay = new Map<string, number>();
+    const Wall = tracks.filter((t) => sharedTrack(t)).reduce((s, t) => s + t.weight, 0) || 1;
+    const dailyPriority = (t: Track, q: QTask, chunk: number) => {
+      if (!t.syllabusFirst || !q.syllabus || !sharedTrack(t)) return false;
+      if (!(courseDay.get(t.id) ?? 0)) return true;
+      return (dayTrack.get(t.id) ?? 0) + chunk <= (t.weight / Wall) * dayBase + 10;
+    };
     const blocked = new Set<string>();
     for (let guard = 0; guard < 200; guard++) {
       const room = cap - used;
@@ -624,22 +638,26 @@ export function schedule(
       let best: (typeof candidates)[number] | null = null;
       let bestScore = -Infinity;
       let bestFloor = false;
+      let bestDaily = false;
       for (const c of candidates) {
         const mine = plannedWeek.get(c.t.id) ?? 0;
         const share = (c.t.weight / W) * (weekTotal + c.chunk) - mine;
         const floor = (c.t.minWeeklyMin - mine) / daysLeft;
-        const score = Math.max(share, floor);
+        const daily = dailyPriority(c.t, c.q, c.chunk);
+        const score = daily ? 1e6 - (dayTrack.get(c.t.id) ?? 0) : Math.max(share, floor);
         if (score > bestScore + 1e-9 || (Math.abs(score - bestScore) < 1e-9 && best && c.t.priority < best.t.priority)) {
           best = c;
           bestScore = score;
-          bestFloor = floor > share;
+          bestFloor = !daily && floor > share;
+          bestDaily = daily;
         }
       }
       const c = best!;
       const mine = plannedWeek.get(c.t.id) ?? 0;
       const below = Math.round((c.t.weight / W) * weekTotal - mine);
       let why: string;
-      if (bestFloor) why = `Keeps ${c.t.name} moving: it needs at least ${fmtMinutes(c.t.minWeeklyMin)} a week.`;
+      if (bestDaily) why = `${c.t.name} comes first until its syllabus is done: a lecture every day, up to its ${c.t.weight}% share of the day, whatever the week's balance.`;
+      else if (bestFloor) why = `Keeps ${c.t.name} moving: it needs at least ${fmtMinutes(c.t.minWeeklyMin)} a week.`;
       else if (below > 0) why = `${c.t.name} is ${fmtMinutes(below)} below its ${c.t.weight}% share this week.`;
       else if (!sharedTrack(c.t)) why = `Your courses have no work that fits here, so ${c.t.name} gets ahead of its deadlines.`;
       else if (candidates.length === 1) why = `${c.t.name} is the only course with work that fits here.`;
@@ -655,6 +673,7 @@ export function schedule(
         what = 'Problems solved without help count toward mastering this topic. ';
       }
       place(c.q, c.chunk, what + why);
+      courseDay.set(c.t.id, (courseDay.get(c.t.id) ?? 0) + c.chunk);
       c.q.remaining -= c.chunk;
       c.q.started = true;
       if (c.q.remaining <= 0) {
